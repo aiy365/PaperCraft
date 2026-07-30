@@ -1,0 +1,1493 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using PaperCraft.App.Controls;
+using PaperCraft.App.Infrastructure;
+using PaperCraft.App.Services.Importing;
+using PaperCraft.Core;
+
+namespace PaperCraft.App.ViewModels;
+
+public enum GridEdge
+{
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+public sealed class MainWindowViewModel : ObservableObject, IDisposable
+{
+    private const string BuiltInReimbursementPrompt =
+        "请根据以下 OCR 内容整理报销条目，信息不确定时明确标注待确认，不要臆测。";
+
+    private sealed record SlotAssignment(Guid? AssetId, int RotationDegrees = 0, FitMode? FitMode = null);
+    private sealed record AssetSnapshot(
+        WorkingAsset WorkingAsset,
+        string OcrText,
+        IReadOnlyDictionary<string, string> OcrCache);
+    private sealed record EditorSnapshot(
+        string ProjectName,
+        PaperKind PaperKind,
+        PageOrientation Orientation,
+        double CustomWidth,
+        double CustomHeight,
+        int Rows,
+        int Columns,
+        double Margin,
+        double Gap,
+        bool UsePrintableSafeArea,
+        FitMode DefaultFitMode,
+        string Prompt,
+        string OcrText,
+        string AiOutput,
+        IReadOnlyList<AssetSnapshot> Assets,
+        IReadOnlyList<SlotAssignment> Assignments,
+        int SelectedPageNumber,
+        int SelectedSlotIndex);
+
+    private readonly WorkspaceSession _workspace;
+    private readonly PdfPageRenderer _pdfRenderer;
+    private readonly AssetImportService _importService;
+    private readonly List<SlotAssignment> _assignments = [];
+    private readonly List<EditorSnapshot> _undoHistory = [];
+    private readonly List<EditorSnapshot> _redoHistory = [];
+    private PageItemViewModel? _selectedPage;
+    private AssetItemViewModel? _selectedAsset;
+    private PaperPreviewModel? _preview;
+    private PaperKind _paperKind = PaperKind.A4;
+    private PageOrientation _orientation = PageOrientation.Portrait;
+    private double _customWidth = 210;
+    private double _customHeight = 297;
+    private int _rows = 2;
+    private int _columns = 3;
+    private double _margin = 3;
+    private double _gap = 2;
+    private bool _usePrintableSafeArea = true;
+    private FitMode _defaultFitMode = FitMode.Contain;
+    private int _selectedSlotIndex = -1;
+    private string _projectName = "未命名工程";
+    private string _prompt = BuiltInReimbursementPrompt;
+    private string _ocrText = string.Empty;
+    private string _aiOutput = string.Empty;
+    private string _statusMessage = "就绪";
+    private string? _projectPath;
+    private RectMm? _printerPrintableArea;
+    private bool _isDirty;
+    private bool _isRestoringHistory;
+    private long _changeVersion;
+
+    public MainWindowViewModel()
+    {
+        _workspace = new WorkspaceSession();
+        _pdfRenderer = new PdfPageRenderer();
+        _importService = new AssetImportService(_pdfRenderer);
+        RebuildPages(compactAssignments: true);
+    }
+
+    public ObservableCollection<AssetItemViewModel> Assets { get; } = [];
+
+    public ObservableCollection<PageItemViewModel> Pages { get; } = [];
+
+    public IReadOnlyList<PaperKind> PaperKinds { get; } = Enum.GetValues<PaperKind>();
+
+    public IReadOnlyList<PageOrientation> Orientations { get; } = Enum.GetValues<PageOrientation>();
+
+    public IReadOnlyList<FitMode> FitModes { get; } = Enum.GetValues<FitMode>();
+
+    public PageItemViewModel? SelectedPage
+    {
+        get => _selectedPage;
+        set
+        {
+            if (SetProperty(ref _selectedPage, value))
+            {
+                SelectedSlotIndex = -1;
+                Preview = value?.Preview;
+                OnPropertyChanged(nameof(CurrentPageNumber));
+            }
+        }
+    }
+
+    public AssetItemViewModel? SelectedAsset
+    {
+        get => _selectedAsset;
+        set => SetProperty(ref _selectedAsset, value);
+    }
+
+    public PaperPreviewModel? Preview
+    {
+        get => _preview;
+        private set => SetProperty(ref _preview, value);
+    }
+
+    public string ProjectName
+    {
+        get => _projectName;
+        set
+        {
+            if (string.Equals(_projectName, string.IsNullOrWhiteSpace(value) ? "未命名工程" : value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _projectName, string.IsNullOrWhiteSpace(value) ? "未命名工程" : value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    public PaperKind PaperKind
+    {
+        get => _paperKind;
+        set
+        {
+            if (_paperKind == value)
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, paperKind: value))
+            {
+                RejectLayoutChange(nameof(PaperKind), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _paperKind, value))
+            {
+                ApplyLayoutChange();
+                OnPropertyChanged(nameof(IsCustomPaper));
+            }
+        }
+    }
+
+    public bool IsCustomPaper => PaperKind == PaperKind.Custom;
+
+    public PageOrientation Orientation
+    {
+        get => _orientation;
+        set
+        {
+            if (_orientation == value)
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, orientation: value))
+            {
+                RejectLayoutChange(nameof(Orientation), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _orientation, value))
+            {
+                ApplyLayoutChange();
+            }
+        }
+    }
+
+    public double CustomWidth
+    {
+        get => _customWidth;
+        set
+        {
+            var normalized = Math.Max(20, value);
+            if (_customWidth.Equals(normalized))
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, customWidth: normalized))
+            {
+                RejectLayoutChange(nameof(CustomWidth), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _customWidth, normalized))
+            {
+                ApplyLayoutChange();
+            }
+        }
+    }
+
+    public double CustomHeight
+    {
+        get => _customHeight;
+        set
+        {
+            var normalized = Math.Max(20, value);
+            if (_customHeight.Equals(normalized))
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, customHeight: normalized))
+            {
+                RejectLayoutChange(nameof(CustomHeight), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _customHeight, normalized))
+            {
+                ApplyLayoutChange();
+            }
+        }
+    }
+
+    public int Rows
+    {
+        get => _rows;
+        set
+        {
+            var normalized = Math.Clamp(value, 1, 20);
+            if (_rows == normalized)
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, rows: normalized))
+            {
+                RejectLayoutChange(nameof(Rows), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _rows, normalized))
+            {
+                ApplyLayoutChange(compactAssignments: true);
+            }
+        }
+    }
+
+    public int Columns
+    {
+        get => _columns;
+        set
+        {
+            var normalized = Math.Clamp(value, 1, 20);
+            if (_columns == normalized)
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, columns: normalized))
+            {
+                RejectLayoutChange(nameof(Columns), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _columns, normalized))
+            {
+                ApplyLayoutChange(compactAssignments: true);
+            }
+        }
+    }
+
+    public double Margin
+    {
+        get => _margin;
+        set
+        {
+            var normalized = Math.Max(0, value);
+            if (_margin.Equals(normalized))
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, margin: normalized))
+            {
+                RejectLayoutChange(nameof(Margin), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _margin, normalized))
+            {
+                ApplyLayoutChange();
+            }
+        }
+    }
+
+    public double Gap
+    {
+        get => _gap;
+        set
+        {
+            var normalized = Math.Max(0, value);
+            if (_gap.Equals(normalized))
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, gap: normalized))
+            {
+                RejectLayoutChange(nameof(Gap), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _gap, normalized))
+            {
+                ApplyLayoutChange();
+            }
+        }
+    }
+
+    public bool UsePrintableSafeArea
+    {
+        get => _usePrintableSafeArea;
+        set
+        {
+            if (_usePrintableSafeArea == value)
+            {
+                return;
+            }
+
+            if (!TryValidateLayoutChange(out var error, usePrintableSafeArea: value))
+            {
+                RejectLayoutChange(nameof(UsePrintableSafeArea), error);
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _usePrintableSafeArea, value))
+            {
+                ApplyLayoutChange();
+            }
+        }
+    }
+
+    public FitMode DefaultFitMode
+    {
+        get => _defaultFitMode;
+        set
+        {
+            if (_defaultFitMode == value)
+            {
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _defaultFitMode, value))
+            {
+                RefreshPreviews();
+                MarkDirty();
+            }
+        }
+    }
+
+    public int SelectedSlotIndex
+    {
+        get => _selectedSlotIndex;
+        set => SetProperty(ref _selectedSlotIndex, value);
+    }
+
+    public int CurrentPageNumber => SelectedPage?.Number ?? 1;
+
+    public string Prompt
+    {
+        get => _prompt;
+        set
+        {
+            value ??= string.Empty;
+            if (string.Equals(_prompt, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _prompt, value ?? string.Empty))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    public string OcrText
+    {
+        get => _ocrText;
+        set
+        {
+            value ??= string.Empty;
+            if (string.Equals(_ocrText, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _ocrText, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    public string AiOutput
+    {
+        get => _aiOutput;
+        set
+        {
+            value ??= string.Empty;
+            if (string.Equals(_aiOutput, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            PushUndo();
+            if (SetProperty(ref _aiOutput, value ?? string.Empty))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        set => SetProperty(ref _statusMessage, value);
+    }
+
+    public bool IsDirty
+    {
+        get => _isDirty;
+        private set => SetProperty(ref _isDirty, value);
+    }
+
+    public string? ProjectPath => _projectPath;
+
+    public bool CanUndo => _undoHistory.Count > 0;
+
+    public bool CanRedo => _redoHistory.Count > 0;
+
+    public PageSetup CurrentPageSetup => BuildPageSetup();
+
+    public long ChangeVersion => _changeVersion;
+
+    public async Task ImportFilesAsync(
+        IEnumerable<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        await ImportFilesCoreAsync(
+            paths,
+            replaceSelectedSlot: false,
+            cancellationToken);
+    }
+
+    public async Task ImportFilesIntoSelectedSlotAsync(
+        IEnumerable<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        await ImportFilesCoreAsync(
+            paths,
+            replaceSelectedSlot: true,
+            cancellationToken);
+    }
+
+    private async Task ImportFilesCoreAsync(
+        IEnumerable<string> paths,
+        bool replaceSelectedSlot,
+        CancellationToken cancellationToken)
+    {
+        StatusMessage = "正在导入素材…";
+        var result = await _importService.ImportAsync(
+            paths,
+            _workspace.CacheDirectory,
+            cancellationToken);
+
+        if (result.Assets.Count > 0)
+        {
+            PushUndo();
+        }
+
+        foreach (var workingAsset in result.Assets)
+        {
+            Assets.Add(new AssetItemViewModel(workingAsset));
+        }
+
+        var importedIds = result.Assets
+            .Select(static asset => asset.Asset.Id)
+            .ToArray();
+        if (replaceSelectedSlot &&
+            importedIds.Length > 0 &&
+            SelectedPage is not null &&
+            SelectedSlotIndex >= 0)
+        {
+            var targetIndex =
+                ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
+            EnsureAssignmentLength(targetIndex + 1);
+            _assignments[targetIndex] = _assignments[targetIndex] with
+            {
+                AssetId = importedIds[0],
+                RotationDegrees = 0,
+                FitMode = null,
+            };
+            PlaceNewAssets(importedIds.Skip(1));
+        }
+        else
+        {
+            PlaceNewAssets(importedIds);
+        }
+
+        if (result.Failures.Count > 0)
+        {
+            StatusMessage = $"已导入 {result.Assets.Count} 项，{result.Failures.Count} 项失败";
+        }
+        else
+        {
+            StatusMessage = $"已导入 {result.Assets.Count} 项素材";
+        }
+
+        MarkDirty();
+    }
+
+    public void AssignSelectedAssetToSlot()
+    {
+        if (SelectedAsset is null || SelectedPage is null || SelectedSlotIndex < 0)
+        {
+            StatusMessage = "请先选择素材和目标槽位";
+            return;
+        }
+
+        var globalIndex = ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
+        EnsureAssignmentLength(globalIndex + 1);
+        PushUndo();
+        var existing = _assignments[globalIndex];
+        _assignments[globalIndex] = existing with { AssetId = SelectedAsset.Id };
+        RebuildPages();
+        StatusMessage = $"已将 {SelectedAsset.DisplayName} 放入槽位";
+        MarkDirty();
+    }
+
+    public void ClearSelectedSlot()
+    {
+        if (SelectedPage is null || SelectedSlotIndex < 0)
+        {
+            return;
+        }
+
+        var globalIndex = ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
+        if (globalIndex >= _assignments.Count)
+        {
+            return;
+        }
+
+        PushUndo();
+        _assignments[globalIndex] = new SlotAssignment(null);
+        RebuildPages();
+        StatusMessage = "已清除槽位";
+        MarkDirty();
+    }
+
+    public void RotateSelectedSlot() => RotateSelectedSlotRight();
+
+    public void RotateSelectedSlotLeft() => RotateSelectedSlotBy(-90);
+
+    public void RotateSelectedSlotRight() => RotateSelectedSlotBy(90);
+
+    private void RotateSelectedSlotBy(int degrees)
+    {
+        if (!TryGetSelectedAssignment(out var globalIndex, out var assignment) ||
+            assignment.AssetId is null)
+        {
+            return;
+        }
+
+        PushUndo();
+        _assignments[globalIndex] = assignment with
+        {
+            RotationDegrees = NormalizeRotation(assignment.RotationDegrees + degrees),
+        };
+        RebuildPages();
+        MarkDirty();
+    }
+
+    public void SetSelectedSlotFitMode(FitMode? fitMode)
+    {
+        if (!TryGetSelectedAssignment(out var globalIndex, out var assignment) ||
+            assignment.AssetId is null)
+        {
+            return;
+        }
+
+        PushUndo();
+        _assignments[globalIndex] = assignment with { FitMode = fitMode };
+        RebuildPages();
+        MarkDirty();
+    }
+
+    public bool AdjustGrid(GridEdge edge, int delta)
+    {
+        if (!Enum.IsDefined(edge))
+        {
+            throw new ArgumentOutOfRangeException(nameof(edge));
+        }
+
+        if (delta is not (-1 or 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(delta), "Grid adjustment must be -1 or +1.");
+        }
+
+        var newRows = _rows + (edge is GridEdge.Top or GridEdge.Bottom ? delta : 0);
+        var newColumns = _columns + (edge is GridEdge.Left or GridEdge.Right ? delta : 0);
+        if (newRows is < 1 or > 20 || newColumns is < 1 or > 20)
+        {
+            StatusMessage = delta < 0
+                ? "每个方向至少保留 1 个槽位"
+                : "每个方向最多支持 20 个槽位";
+            return false;
+        }
+
+        if (!TryValidateLayoutChange(
+                out var error,
+                rows: newRows,
+                columns: newColumns))
+        {
+            StatusMessage = error;
+            return false;
+        }
+
+        var selectedSourceIndex = SelectedPage is not null && SelectedSlotIndex >= 0
+            ? ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex
+            : -1;
+        int? selectedContentOrdinal = null;
+        if (selectedSourceIndex >= 0 &&
+            selectedSourceIndex < _assignments.Count &&
+            _assignments[selectedSourceIndex].AssetId is not null)
+        {
+            selectedContentOrdinal = _assignments
+                .Take(selectedSourceIndex)
+                .Count(static assignment => assignment.AssetId is not null);
+        }
+
+        PushUndo();
+        _rows = newRows;
+        _columns = newColumns;
+        OnPropertyChanged(nameof(Rows));
+        OnPropertyChanged(nameof(Columns));
+        RebuildPages(compactAssignments: true);
+        if (selectedSourceIndex >= 0)
+        {
+            var destinationIndex = selectedContentOrdinal ??
+                Math.Clamp(selectedSourceIndex, 0, (Pages.Count * Capacity) - 1);
+            SelectedPage = Pages[destinationIndex / Capacity];
+            SelectedSlotIndex = destinationIndex % Capacity;
+        }
+
+        StatusMessage = DescribeGridAdjustment(edge, delta);
+        MarkDirty();
+        return true;
+    }
+
+    public void AddBlankPage()
+    {
+        var insertionIndex = SelectedPage is null
+            ? 0
+            : Math.Clamp(SelectedPage.Number - 1, 0, Pages.Count - 1);
+        PushUndo();
+        EnsureAssignmentLength(Pages.Count * Capacity);
+        _assignments.InsertRange(
+            insertionIndex * Capacity,
+            Enumerable.Range(0, Capacity)
+                .Select(static _ => new SlotAssignment(null)));
+        RebuildPages();
+        SelectedPage = Pages[insertionIndex];
+        MarkDirty();
+    }
+
+    public void DeleteCurrentPage()
+    {
+        if (SelectedPage is null || Pages.Count <= 1)
+        {
+            return;
+        }
+
+        PushUndo();
+        var start = (SelectedPage.Number - 1) * Capacity;
+        _assignments.RemoveRange(start, Math.Min(Capacity, _assignments.Count - start));
+        var nextIndex = Math.Clamp(SelectedPage.Number - 1, 0, Math.Max(0, Pages.Count - 2));
+        RebuildPages();
+        SelectedPage = Pages[nextIndex];
+        MarkDirty();
+    }
+
+    public void MoveCurrentPage(int offset)
+    {
+        if (SelectedPage is null || offset == 0)
+        {
+            return;
+        }
+
+        var from = SelectedPage.Number - 1;
+        var to = from + offset;
+        if (to < 0 || to >= Pages.Count)
+        {
+            return;
+        }
+
+        PushUndo();
+        EnsureAssignmentLength(Pages.Count * Capacity);
+        var source = _assignments.GetRange(from * Capacity, Capacity);
+        _assignments.RemoveRange(from * Capacity, Capacity);
+        _assignments.InsertRange(to * Capacity, source);
+        RebuildPages();
+        SelectedPage = Pages[to];
+        MarkDirty();
+    }
+
+    public async Task SaveProjectAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        await SavePackageAsync(path, cancellationToken);
+        _projectPath = path;
+        IsDirty = false;
+        OnPropertyChanged(nameof(ProjectPath));
+        StatusMessage = $"工程已保存：{Path.GetFileName(path)}";
+    }
+
+    public Task SaveRecoveryAsync(
+        string path,
+        CancellationToken cancellationToken = default) =>
+        SavePackageAsync(path, cancellationToken);
+
+    public async Task LoadProjectAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        StatusMessage = "正在打开工程…";
+        var package = await ProjectPackageStore.LoadAsync(path, cancellationToken);
+        Assets.Clear();
+        _assignments.Clear();
+        _selectedSlotIndex = -1;
+
+        var cachedPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var packagePath in package.AssetPaths)
+        {
+            var cachedPath = _workspace.GetPathForPackageAsset(packagePath);
+            await File.WriteAllBytesAsync(
+                cachedPath,
+                package.GetAssetContent(packagePath),
+                cancellationToken);
+            cachedPaths.Add(packagePath, cachedPath);
+        }
+
+        foreach (var asset in package.Manifest.Assets)
+        {
+            var cachedPath = cachedPaths[asset.PackagePath];
+            var thumbnail = asset.Kind switch
+            {
+                AssetKind.PdfPage => await _pdfRenderer.RenderThumbnailAsync(
+                    cachedPath,
+                    asset.PdfPage!.PageNumber,
+                    cancellationToken: cancellationToken),
+                _ => ImageLoader.LoadOriented(cachedPath, decodePixelWidth: 1400),
+            };
+            var label = asset.Kind == AssetKind.PdfPage
+                ? $"{Path.GetFileName(asset.OriginalPath)} · 第 {asset.PdfPage!.PageNumber}/{asset.PdfPage.PageCount} 页"
+                : Path.GetFileName(asset.OriginalPath);
+            Assets.Add(new AssetItemViewModel(new WorkingAsset(asset, cachedPath, thumbnail, label)));
+        }
+
+        ApplyManifest(package.Manifest);
+        _projectPath = path;
+        IsDirty = false;
+        _changeVersion = 0;
+        OnPropertyChanged(nameof(ChangeVersion));
+        OnPropertyChanged(nameof(ProjectPath));
+        StatusMessage = $"已打开 {Path.GetFileName(path)}";
+        ClearHistory();
+    }
+
+    public async Task LoadRecoveryAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        await LoadProjectAsync(path, cancellationToken);
+        _projectPath = null;
+        IsDirty = true;
+        OnPropertyChanged(nameof(ProjectPath));
+        StatusMessage = "已恢复上次未正常关闭的工程，请另存为 .pcraft";
+    }
+
+    public ProjectManifest CreateManifest() =>
+        ProjectManifest.Create(
+            ProjectName,
+            BuildPageSetup(),
+            Assets.Select(static asset => asset.ToProjectAsset()).ToArray(),
+            Pages.Select(static page => page.Page).ToArray(),
+            DefaultFitMode,
+            string.IsNullOrWhiteSpace(Prompt) ? null : Prompt,
+            string.IsNullOrWhiteSpace(AiOutput) ? null : AiOutput,
+            string.IsNullOrWhiteSpace(OcrText) ? null : OcrText);
+
+    public bool SetPrinterPrintableArea(RectMm? printableArea)
+    {
+        if (_printerPrintableArea == printableArea)
+        {
+            return true;
+        }
+
+        if (!TryValidateLayoutChange(
+                out var error,
+                printerPrintableArea: printableArea,
+                overridePrinterPrintableArea: true))
+        {
+            StatusMessage = error;
+            return false;
+        }
+
+        var shouldMarkDirty = Assets.Count > 0 || _projectPath is not null;
+        _printerPrintableArea = printableArea;
+        RebuildPages();
+        if (shouldMarkDirty)
+        {
+            MarkDirty();
+        }
+
+        return true;
+    }
+
+    public WorkingAsset? FindWorkingAsset(Guid assetId) =>
+        Assets.FirstOrDefault(asset => asset.Id == assetId)?.WorkingAsset;
+
+    public void SwapSlots(int firstSlotIndex, int secondSlotIndex)
+    {
+        if (SelectedPage is null ||
+            firstSlotIndex == secondSlotIndex ||
+            firstSlotIndex < 0 ||
+            secondSlotIndex < 0 ||
+            firstSlotIndex >= Capacity ||
+            secondSlotIndex >= Capacity)
+        {
+            return;
+        }
+
+        var pageOffset = (SelectedPage.Number - 1) * Capacity;
+        var first = pageOffset + firstSlotIndex;
+        var second = pageOffset + secondSlotIndex;
+        PushUndo();
+        (_assignments[first], _assignments[second]) = (_assignments[second], _assignments[first]);
+        RebuildPages();
+        SelectedSlotIndex = secondSlotIndex;
+        StatusMessage = "已交换两个槽位";
+        MarkDirty();
+    }
+
+    public void RemoveSelectedAsset()
+    {
+        if (SelectedAsset is null)
+        {
+            return;
+        }
+
+        PushUndo();
+        var assetId = SelectedAsset.Id;
+        for (var index = 0; index < _assignments.Count; index++)
+        {
+            if (_assignments[index].AssetId == assetId)
+            {
+                _assignments[index] = new SlotAssignment(null);
+            }
+        }
+
+        Assets.Remove(SelectedAsset);
+        SelectedAsset = Assets.FirstOrDefault();
+        RebuildPages(compactAssignments: true);
+        StatusMessage = "已从工程移除素材（源文件未删除）";
+        MarkDirty();
+    }
+
+    public void ApplyStartupPreferences(
+        int rows,
+        int columns,
+        string? defaultPrompt = null)
+    {
+        var normalizedRows = Math.Clamp(rows, 1, 20);
+        var normalizedColumns = Math.Clamp(columns, 1, 20);
+        if (!TryValidateLayoutChange(
+                out _,
+                rows: normalizedRows,
+                columns: normalizedColumns))
+        {
+            normalizedRows = 2;
+            normalizedColumns = 3;
+        }
+
+        var gridChanged = _rows != normalizedRows || _columns != normalizedColumns;
+        var normalizedPrompt = NormalizeNewProjectPrompt(defaultPrompt);
+        var promptChanged = !string.Equals(_prompt, normalizedPrompt, StringComparison.Ordinal);
+        _rows = normalizedRows;
+        _columns = normalizedColumns;
+        _prompt = normalizedPrompt;
+        if (gridChanged)
+        {
+            OnPropertyChanged(nameof(Rows));
+            OnPropertyChanged(nameof(Columns));
+            RebuildPages(compactAssignments: true);
+        }
+
+        if (promptChanged)
+        {
+            OnPropertyChanged(nameof(Prompt));
+        }
+
+        ClearHistory();
+        IsDirty = false;
+    }
+
+    public void NewProject(
+        int defaultRows = 2,
+        int defaultColumns = 3,
+        string? defaultPrompt = null)
+    {
+        PushUndo();
+        Assets.Clear();
+        _assignments.Clear();
+        _projectName = "未命名工程";
+        _paperKind = PaperKind.A4;
+        _orientation = PageOrientation.Portrait;
+        _customWidth = 210;
+        _customHeight = 297;
+        _rows = Math.Clamp(defaultRows, 1, 20);
+        _columns = Math.Clamp(defaultColumns, 1, 20);
+        _margin = 3;
+        _gap = 2;
+        _usePrintableSafeArea = true;
+        _defaultFitMode = FitMode.Contain;
+        _prompt = NormalizeNewProjectPrompt(defaultPrompt);
+        _ocrText = string.Empty;
+        _aiOutput = string.Empty;
+        _projectPath = null;
+        _selectedSlotIndex = -1;
+        NotifyAllSettings();
+        OnPropertyChanged(nameof(OcrText));
+        OnPropertyChanged(nameof(ProjectPath));
+        RebuildPages(compactAssignments: true);
+        _changeVersion = 0;
+        OnPropertyChanged(nameof(ChangeVersion));
+        IsDirty = false;
+        StatusMessage = "已新建工程";
+    }
+
+    private static string NormalizeNewProjectPrompt(string? prompt) =>
+        string.IsNullOrWhiteSpace(prompt)
+            ? BuiltInReimbursementPrompt
+            : prompt.Trim();
+
+    public void Undo()
+    {
+        if (_undoHistory.Count == 0)
+        {
+            return;
+        }
+
+        var target = _undoHistory[^1];
+        _undoHistory.RemoveAt(_undoHistory.Count - 1);
+        _redoHistory.Add(CaptureSnapshot());
+        RestoreSnapshot(target);
+        StatusMessage = "已撤销";
+        NotifyHistoryChanged();
+    }
+
+    public void Redo()
+    {
+        if (_redoHistory.Count == 0)
+        {
+            return;
+        }
+
+        var target = _redoHistory[^1];
+        _redoHistory.RemoveAt(_redoHistory.Count - 1);
+        _undoHistory.Add(CaptureSnapshot());
+        RestoreSnapshot(target);
+        StatusMessage = "已重做";
+        NotifyHistoryChanged();
+    }
+
+    public void Dispose() => _workspace.Dispose();
+
+    private async Task SavePackageAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        var manifest = CreateManifest();
+        var assetFiles = Assets
+            .GroupBy(asset => asset.WorkingAsset.Asset.PackagePath)
+            .Select(group => (
+                PackagePath: group.Key,
+                CachedSourcePath: group.First().WorkingAsset.CachedSourcePath))
+            .ToArray();
+        var contents = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var assetFile in assetFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            contents[assetFile.PackagePath] = await File.ReadAllBytesAsync(
+                assetFile.CachedSourcePath,
+                cancellationToken);
+        }
+
+        await ProjectPackageStore.SaveAsync(
+            path,
+            new ProjectPackage(manifest, contents),
+            cancellationToken);
+    }
+
+    private int Capacity => checked(Rows * Columns);
+
+    private void PlaceNewAssets(IEnumerable<Guid> assetIds)
+    {
+        var cursor = SelectedPage is null || SelectedSlotIndex < 0
+            ? 0
+            : ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
+        foreach (var assetId in assetIds)
+        {
+            var empty = FindNextEmpty(cursor);
+            if (empty < 0)
+            {
+                var previousCount = _assignments.Count;
+                EnsureAssignmentLength(previousCount + Capacity);
+                empty = previousCount;
+            }
+
+            _assignments[empty] = new SlotAssignment(assetId);
+            cursor = empty + 1;
+        }
+
+        RebuildPages();
+    }
+
+    private int FindNextEmpty(int start)
+    {
+        EnsureAssignmentLength(Math.Max(Capacity, _assignments.Count));
+        for (var index = Math.Max(0, start); index < _assignments.Count; index++)
+        {
+            if (_assignments[index].AssetId is null)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private void ApplyManifest(ProjectManifest manifest)
+    {
+        _projectName = manifest.Name;
+        _paperKind = manifest.PageSetup.Paper.Kind;
+        _orientation = manifest.PageSetup.Paper.Orientation;
+        _customWidth = manifest.PageSetup.Paper.PortraitSize.Width;
+        _customHeight = manifest.PageSetup.Paper.PortraitSize.Height;
+        _rows = manifest.PageSetup.Grid.Rows;
+        _columns = manifest.PageSetup.Grid.Columns;
+        _margin = manifest.PageSetup.Grid.Margins.Left;
+        _gap = manifest.PageSetup.Grid.HorizontalGap;
+        _usePrintableSafeArea = manifest.PageSetup.Grid.AreaMode == LayoutAreaMode.PrintableSafeArea;
+        _printerPrintableArea = manifest.PageSetup.PrintableArea;
+        _defaultFitMode = manifest.DefaultFitMode;
+        _prompt = manifest.Prompt ?? string.Empty;
+        _ocrText = manifest.OcrText ?? string.Empty;
+        _aiOutput = manifest.AiOutput ?? string.Empty;
+
+        foreach (var page in manifest.Pages)
+        {
+            foreach (var slot in page.Slots)
+            {
+                _assignments.Add(new SlotAssignment(
+                    slot.AssetId,
+                    slot.RotationDegrees,
+                    slot.FitModeOverride));
+            }
+        }
+
+        NotifyAllSettings();
+        RebuildPages();
+    }
+
+    private PageSetup BuildPageSetup() =>
+        BuildPageSetup(
+            _paperKind,
+            _orientation,
+            _customWidth,
+            _customHeight,
+            _rows,
+            _columns,
+            _margin,
+            _gap,
+            _usePrintableSafeArea,
+            _printerPrintableArea);
+
+    private static PageSetup BuildPageSetup(
+        PaperKind paperKind,
+        PageOrientation orientation,
+        double customWidth,
+        double customHeight,
+        int rows,
+        int columns,
+        double margin,
+        double gap,
+        bool usePrintableSafeArea,
+        RectMm? printerPrintableArea)
+    {
+        var paper = paperKind switch
+        {
+            PaperKind.A5 => PaperDefinition.A5(orientation),
+            PaperKind.Custom => PaperDefinition.Custom(new SizeMm(customWidth, customHeight), orientation),
+            _ => PaperDefinition.A4(orientation),
+        };
+        var sheet = paper.Size;
+        var printable = GetPrintableArea(sheet, printerPrintableArea);
+        var grid = new GridDefinition(
+            rows,
+            columns,
+            ThicknessMm.Uniform(margin),
+            gap,
+            gap,
+            usePrintableSafeArea ? LayoutAreaMode.PrintableSafeArea : LayoutAreaMode.FullSheet);
+        return new PageSetup(paper, grid, printable);
+    }
+
+    private static RectMm GetPrintableArea(SizeMm sheet, RectMm? printerPrintableArea)
+    {
+        if (printerPrintableArea is { } printerArea &&
+            printerArea.X >= 0 &&
+            printerArea.Y >= 0 &&
+            printerArea.Right <= sheet.Width &&
+            printerArea.Bottom <= sheet.Height)
+        {
+            return printerArea;
+        }
+
+        var edge = Math.Min(5, Math.Min(sheet.Width, sheet.Height) / 10);
+        return new RectMm(edge, edge, sheet.Width - (edge * 2), sheet.Height - (edge * 2));
+    }
+
+    private bool TryValidateLayoutChange(
+        out string error,
+        PaperKind? paperKind = null,
+        PageOrientation? orientation = null,
+        double? customWidth = null,
+        double? customHeight = null,
+        int? rows = null,
+        int? columns = null,
+        double? margin = null,
+        double? gap = null,
+        bool? usePrintableSafeArea = null,
+        RectMm? printerPrintableArea = null,
+        bool overridePrinterPrintableArea = false)
+    {
+        try
+        {
+            _ = BuildPageSetup(
+                paperKind ?? _paperKind,
+                orientation ?? _orientation,
+                customWidth ?? _customWidth,
+                customHeight ?? _customHeight,
+                rows ?? _rows,
+                columns ?? _columns,
+                margin ?? _margin,
+                gap ?? _gap,
+                usePrintableSafeArea ?? _usePrintableSafeArea,
+                overridePrinterPrintableArea ? printerPrintableArea : _printerPrintableArea);
+            error = string.Empty;
+            return true;
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException or ArgumentException)
+        {
+            error = exception.Message;
+            return false;
+        }
+    }
+
+    private void RejectLayoutChange(string propertyName, string error)
+    {
+        StatusMessage = error;
+        OnPropertyChanged(propertyName);
+    }
+
+    private void ApplyLayoutChange(bool compactAssignments = false)
+    {
+        try
+        {
+            RebuildPages(compactAssignments);
+            MarkDirty();
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException or ArgumentException)
+        {
+            StatusMessage = exception.Message;
+        }
+    }
+
+    private void RebuildPages(bool compactAssignments = false)
+    {
+        var setup = BuildPageSetup();
+        if (compactAssignments)
+        {
+            var compacted = _assignments.Where(static assignment => assignment.AssetId is not null).ToArray();
+            _assignments.Clear();
+            _assignments.AddRange(compacted);
+        }
+
+        EnsureAssignmentLength(Capacity);
+        var pageCount = Math.Max(1, (int)Math.Ceiling((double)_assignments.Count / Capacity));
+        EnsureAssignmentLength(pageCount * Capacity);
+        var previousPage = SelectedPage?.Number ?? 1;
+        var previousSlotIndex = SelectedSlotIndex;
+        Pages.Clear();
+        var baseSlots = GridCalculator.CalculateSlots(setup);
+        var thumbnails = Assets.ToDictionary(static asset => asset.Id);
+        for (var pageIndex = 0; pageIndex < pageCount; pageIndex++)
+        {
+            var slots = new PageSlot[Capacity];
+            for (var slotIndex = 0; slotIndex < Capacity; slotIndex++)
+            {
+                var assignment = _assignments[(pageIndex * Capacity) + slotIndex];
+                var slot = baseSlots[slotIndex].WithPresentation(
+                    assignment.RotationDegrees,
+                    assignment.FitMode);
+                if (assignment.AssetId is { } assetId)
+                {
+                    slot = slot.Assign(assetId);
+                }
+
+                slots[slotIndex] = slot;
+            }
+
+            var projectPage = new ProjectPage(pageIndex + 1, slots);
+            Pages.Add(new PageItemViewModel(pageIndex + 1, projectPage)
+            {
+                Preview = CreatePreviewModel(setup, projectPage, thumbnails),
+            });
+        }
+
+        SelectedPage = Pages[Math.Clamp(previousPage - 1, 0, Pages.Count - 1)];
+        SelectedSlotIndex = Math.Clamp(previousSlotIndex, -1, Capacity - 1);
+        Preview = SelectedPage?.Preview;
+    }
+
+    private void EnsureAssignmentLength(int length)
+    {
+        while (_assignments.Count < length)
+        {
+            _assignments.Add(new SlotAssignment(null));
+        }
+    }
+
+    private void RefreshPreviews()
+    {
+        var setup = BuildPageSetup();
+        var thumbnails = Assets.ToDictionary(static asset => asset.Id);
+        foreach (var page in Pages)
+        {
+            page.Preview = CreatePreviewModel(setup, page.Page, thumbnails);
+        }
+
+        Preview = SelectedPage?.Preview;
+    }
+
+    private PaperPreviewModel CreatePreviewModel(
+        PageSetup setup,
+        ProjectPage page,
+        IReadOnlyDictionary<Guid, AssetItemViewModel> thumbnails)
+    {
+        var slots = page.Slots.Select(slot =>
+        {
+            thumbnails.TryGetValue(slot.AssetId ?? Guid.Empty, out var asset);
+            var fit = slot.FitModeOverride ?? DefaultFitMode;
+            return new PreviewSlotModel(
+                slot.Index,
+                slot.Bounds,
+                asset?.Thumbnail,
+                fit,
+                slot.RotationDegrees,
+                asset?.DisplayName ?? $"+  {slot.Index + 1}");
+        }).ToArray();
+        return new PaperPreviewModel(
+            setup.Paper.Size,
+            setup.PrintableArea,
+            setup.Grid.AreaMode == LayoutAreaMode.FullSheet,
+            slots);
+    }
+
+    private static string DescribeGridAdjustment(GridEdge edge, int delta)
+    {
+        var edgeText = edge switch
+        {
+            GridEdge.Top => "上方",
+            GridEdge.Bottom => "下方",
+            GridEdge.Left => "左侧",
+            GridEdge.Right => "右侧",
+            _ => throw new ArgumentOutOfRangeException(nameof(edge)),
+        };
+        return delta > 0
+            ? $"已在{edgeText}增加一排槽位；素材已按页面顺序重新排布"
+            : $"已从{edgeText}减少一排槽位；素材已按页面顺序重新排布";
+    }
+
+    private static int NormalizeRotation(int degrees)
+    {
+        var normalized = degrees % 360;
+        return normalized < 0 ? normalized + 360 : normalized;
+    }
+
+    private bool TryGetSelectedAssignment(out int globalIndex, out SlotAssignment assignment)
+    {
+        globalIndex = -1;
+        assignment = new SlotAssignment(null);
+        if (SelectedPage is null || SelectedSlotIndex < 0)
+        {
+            return false;
+        }
+
+        globalIndex = ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
+        if (globalIndex >= _assignments.Count)
+        {
+            return false;
+        }
+
+        assignment = _assignments[globalIndex];
+        return true;
+    }
+
+    private void PushUndo()
+    {
+        if (_isRestoringHistory)
+        {
+            return;
+        }
+
+        _undoHistory.Add(CaptureSnapshot());
+        if (_undoHistory.Count > 100)
+        {
+            _undoHistory.RemoveAt(0);
+        }
+
+        _redoHistory.Clear();
+        NotifyHistoryChanged();
+    }
+
+    private EditorSnapshot CaptureSnapshot() =>
+        new(
+            _projectName,
+            _paperKind,
+            _orientation,
+            _customWidth,
+            _customHeight,
+            _rows,
+            _columns,
+            _margin,
+            _gap,
+            _usePrintableSafeArea,
+            _defaultFitMode,
+            _prompt,
+            _ocrText,
+            _aiOutput,
+            Assets.Select(static asset => new AssetSnapshot(
+                asset.WorkingAsset,
+                asset.OcrText,
+                asset.GetOcrCacheSnapshot())).ToArray(),
+            _assignments.ToArray(),
+            SelectedPage?.Number ?? 1,
+            SelectedSlotIndex);
+
+    private void RestoreSnapshot(EditorSnapshot snapshot)
+    {
+        _isRestoringHistory = true;
+        try
+        {
+            _projectName = snapshot.ProjectName;
+            _paperKind = snapshot.PaperKind;
+            _orientation = snapshot.Orientation;
+            _customWidth = snapshot.CustomWidth;
+            _customHeight = snapshot.CustomHeight;
+            _rows = snapshot.Rows;
+            _columns = snapshot.Columns;
+            _margin = snapshot.Margin;
+            _gap = snapshot.Gap;
+            _usePrintableSafeArea = snapshot.UsePrintableSafeArea;
+            _defaultFitMode = snapshot.DefaultFitMode;
+            _prompt = snapshot.Prompt;
+            _ocrText = snapshot.OcrText;
+            _aiOutput = snapshot.AiOutput;
+
+            Assets.Clear();
+            foreach (var assetSnapshot in snapshot.Assets)
+            {
+                var asset = new AssetItemViewModel(assetSnapshot.WorkingAsset)
+                {
+                    OcrText = assetSnapshot.OcrText,
+                };
+                foreach (var cacheEntry in assetSnapshot.OcrCache)
+                {
+                    asset.CacheOcr(cacheEntry.Key, cacheEntry.Value);
+                }
+
+                Assets.Add(asset);
+            }
+
+            _assignments.Clear();
+            _assignments.AddRange(snapshot.Assignments);
+            NotifyAllSettings();
+            OnPropertyChanged(nameof(OcrText));
+            RebuildPages();
+            SelectedPage = Pages[Math.Clamp(snapshot.SelectedPageNumber - 1, 0, Pages.Count - 1)];
+            SelectedSlotIndex = snapshot.SelectedSlotIndex;
+            MarkDirty();
+        }
+        finally
+        {
+            _isRestoringHistory = false;
+        }
+    }
+
+    private void ClearHistory()
+    {
+        _undoHistory.Clear();
+        _redoHistory.Clear();
+        NotifyHistoryChanged();
+    }
+
+    private void NotifyHistoryChanged()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+    }
+
+    private void MarkDirty()
+    {
+        _changeVersion++;
+        OnPropertyChanged(nameof(ChangeVersion));
+        IsDirty = true;
+    }
+
+    private void NotifyAllSettings()
+    {
+        foreach (var property in new[]
+                 {
+                     nameof(ProjectName),
+                     nameof(PaperKind),
+                     nameof(IsCustomPaper),
+                     nameof(Orientation),
+                     nameof(CustomWidth),
+                     nameof(CustomHeight),
+                     nameof(Rows),
+                     nameof(Columns),
+                     nameof(Margin),
+                     nameof(Gap),
+                     nameof(UsePrintableSafeArea),
+                     nameof(DefaultFitMode),
+                     nameof(Prompt),
+                     nameof(AiOutput),
+                 })
+        {
+            OnPropertyChanged(property);
+        }
+    }
+}

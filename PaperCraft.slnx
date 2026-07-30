@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PaperCraft.App/PaperCraft.App.csproj" />
+    <Project Path="src/PaperCraft.Core/PaperCraft.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PaperCraft.Tests/PaperCraft.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,1220 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using PaperCraft.App.Services.Intelligence;
+using PaperCraft.App.Services.Settings;
+
+namespace PaperCraft.App.Views;
+
+public partial class SettingsWindow : Window
+{
+    private readonly LocalSettingsStore _settingsStore;
+    private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
+    private readonly ObservableCollection<AiProfileDraft> _aiProfiles = [];
+    private readonly ObservableCollection<OcrProfileDraft> _ocrProfiles = [];
+    private readonly HashSet<string> _deletedAiCredentialNames = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _deletedOcrCredentialNames = new(StringComparer.Ordinal);
+    private ApplicationSettings _loadedSettings = new();
+    private CancellationTokenSource? _diagnosticCancellation;
+    private bool _isLoadingPasswords;
+    private bool _hasLoaded;
+
+    public SettingsWindow()
+        : this(new LocalSettingsStore(), new HttpClient(), ownsHttpClient: true)
+    {
+    }
+
+    public SettingsWindow(LocalSettingsStore settingsStore)
+        : this(settingsStore, new HttpClient(), ownsHttpClient: true)
+    {
+    }
+
+    public SettingsWindow(LocalSettingsStore settingsStore, HttpClient httpClient)
+        : this(settingsStore, httpClient, ownsHttpClient: false)
+    {
+    }
+
+    private SettingsWindow(
+        LocalSettingsStore settingsStore,
+        HttpClient httpClient,
+        bool ownsHttpClient)
+    {
+        _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _ownsHttpClient = ownsHttpClient;
+        if (_ownsHttpClient)
+        {
+            _httpClient.Timeout = Timeout.InfiniteTimeSpan;
+        }
+
+        InitializeComponent();
+        AiProfilesList.ItemsSource = _aiProfiles;
+        OcrProfilesList.ItemsSource = _ocrProfiles;
+        AiProtocolCombo.ItemsSource = Enum.GetValues<AiProtocol>();
+        OcrProviderCombo.ItemsSource = Enum.GetValues<OcrProviderKind>();
+        SetEditorsEnabled();
+    }
+
+    private async void SettingsWindow_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_hasLoaded)
+        {
+            return;
+        }
+
+        _hasLoaded = true;
+        try
+        {
+            await LoadProfilesAsync();
+            SaveButton.IsEnabled = true;
+            SaveStatusText.Text = $"设置已加载 · {_settingsStore.FilePath}";
+        }
+        catch (Exception exception)
+        {
+            SaveButton.IsEnabled = false;
+            SaveStatusText.Text = "设置加载失败";
+            MessageBox.Show(
+                this,
+                DiagnosticRedactor.Redact(exception.Message),
+                "无法加载设置",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private void SettingsWindow_OnClosed(object? sender, EventArgs e)
+    {
+        _diagnosticCancellation?.Cancel();
+        _diagnosticCancellation?.Dispose();
+        _diagnosticCancellation = null;
+        if (_ownsHttpClient)
+        {
+            _httpClient.Dispose();
+        }
+    }
+
+    private async Task LoadProfilesAsync()
+    {
+        var settings = await _settingsStore.LoadAsync();
+        var aiDrafts = new List<AiProfileDraft>();
+        foreach (var profile in settings.AiProviders)
+        {
+            var apiKey = await _settingsStore.GetApiKeyAsync(profile.CredentialName) ?? string.Empty;
+            aiDrafts.Add(AiProfileDraft.FromProfile(
+                profile,
+                apiKey,
+                profile.Id == settings.SelectedAiProviderId));
+        }
+
+        var ocrDrafts = new List<OcrProfileDraft>();
+        foreach (var profile in settings.OcrProviders)
+        {
+            TencentCredentials? credentials = null;
+            if (profile.Kind != OcrProviderKind.WindowsLocal &&
+                !string.IsNullOrWhiteSpace(profile.CredentialName))
+            {
+                credentials = await _settingsStore.GetTencentCredentialsAsync(profile.CredentialName);
+            }
+
+            ocrDrafts.Add(OcrProfileDraft.FromProfile(
+                profile,
+                credentials,
+                profile.Id == settings.SelectedOcrProviderId));
+        }
+
+        _deletedAiCredentialNames.Clear();
+        _deletedOcrCredentialNames.Clear();
+        _aiProfiles.Clear();
+        foreach (var draft in aiDrafts)
+        {
+            _aiProfiles.Add(draft);
+        }
+
+        _ocrProfiles.Clear();
+        foreach (var draft in ocrDrafts)
+        {
+            _ocrProfiles.Add(draft);
+        }
+
+        EnsureOneDefault(_aiProfiles);
+        EnsureOneDefault(_ocrProfiles);
+        AiProfilesList.SelectedIndex = _aiProfiles.Count > 0 ? 0 : -1;
+        OcrProfilesList.SelectedIndex = _ocrProfiles.Count > 0 ? 0 : -1;
+        _loadedSettings = settings;
+        SetEditorsEnabled();
+    }
+
+    private static void EnsureOneDefault<TDraft>(ObservableCollection<TDraft> profiles)
+        where TDraft : ProviderProfileDraft
+    {
+        if (profiles.Count > 0 && profiles.All(static profile => !profile.IsDefault))
+        {
+            profiles[0].IsDefault = true;
+        }
+    }
+
+    private void AddAiProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        var draft = AiProfileDraft.CreateNew(_aiProfiles.Count == 0);
+        _aiProfiles.Add(draft);
+        AiProfilesList.SelectedItem = draft;
+        SetEditorsEnabled();
+    }
+
+    private void DeleteAiProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (AiProfilesList.SelectedItem is not AiProfileDraft selected ||
+            !ConfirmDelete(selected.DisplayName))
+        {
+            return;
+        }
+
+        var removedDefault = selected.IsDefault;
+        var index = AiProfilesList.SelectedIndex;
+        _deletedAiCredentialNames.Add(selected.CredentialName);
+        _aiProfiles.Remove(selected);
+        if (removedDefault && _aiProfiles.Count > 0)
+        {
+            _aiProfiles[0].IsDefault = true;
+        }
+
+        AiProfilesList.SelectedIndex = Math.Min(index, _aiProfiles.Count - 1);
+        SetEditorsEnabled();
+    }
+
+    private void SetDefaultAiProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (AiProfilesList.SelectedItem is not AiProfileDraft selected)
+        {
+            return;
+        }
+
+        foreach (var profile in _aiProfiles)
+        {
+            profile.IsDefault = ReferenceEquals(profile, selected);
+        }
+    }
+
+    private void AddOcrProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        var draft = OcrProfileDraft.CreateNew(_ocrProfiles.Count == 0);
+        _ocrProfiles.Add(draft);
+        OcrProfilesList.SelectedItem = draft;
+        SetEditorsEnabled();
+        UpdateOcrFieldAvailability();
+    }
+
+    private void DeleteOcrProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (OcrProfilesList.SelectedItem is not OcrProfileDraft selected ||
+            !ConfirmDelete(selected.DisplayName))
+        {
+            return;
+        }
+
+        var removedDefault = selected.IsDefault;
+        var index = OcrProfilesList.SelectedIndex;
+        if (selected.StoredAsTencent)
+        {
+            _deletedOcrCredentialNames.Add(selected.CredentialName);
+        }
+
+        _ocrProfiles.Remove(selected);
+        if (removedDefault && _ocrProfiles.Count > 0)
+        {
+            _ocrProfiles[0].IsDefault = true;
+        }
+
+        OcrProfilesList.SelectedIndex = Math.Min(index, _ocrProfiles.Count - 1);
+        SetEditorsEnabled();
+        UpdateOcrFieldAvailability();
+    }
+
+    private void SetDefaultOcrProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (OcrProfilesList.SelectedItem is not OcrProfileDraft selected)
+        {
+            return;
+        }
+
+        foreach (var profile in _ocrProfiles)
+        {
+            profile.IsDefault = ReferenceEquals(profile, selected);
+        }
+    }
+
+    private static bool ConfirmDelete(string displayName) =>
+        MessageBox.Show(
+            $"确定删除“{(string.IsNullOrWhiteSpace(displayName) ? "未命名配置" : displayName)}”吗？",
+            "删除配置",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+    private void AiProfilesList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _isLoadingPasswords = true;
+        try
+        {
+            AiApiKeyBox.Password = (AiProfilesList.SelectedItem as AiProfileDraft)?.ApiKey ?? string.Empty;
+        }
+        finally
+        {
+            _isLoadingPasswords = false;
+        }
+
+        SetEditorsEnabled();
+    }
+
+    private void OcrProfilesList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _isLoadingPasswords = true;
+        try
+        {
+            var profile = OcrProfilesList.SelectedItem as OcrProfileDraft;
+            OcrSecretIdBox.Password = profile?.SecretId ?? string.Empty;
+            OcrSecretKeyBox.Password = profile?.SecretKey ?? string.Empty;
+            OcrSecurityTokenBox.Password = profile?.SecurityToken ?? string.Empty;
+        }
+        finally
+        {
+            _isLoadingPasswords = false;
+        }
+
+        SetEditorsEnabled();
+        UpdateOcrFieldAvailability();
+    }
+
+    private void AiApiKeyBox_OnPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_isLoadingPasswords && AiProfilesList.SelectedItem is AiProfileDraft profile)
+        {
+            foreach (var sharedProfile in _aiProfiles.Where(candidate =>
+                         string.Equals(
+                             candidate.CredentialName,
+                             profile.CredentialName,
+                             StringComparison.Ordinal)))
+            {
+                sharedProfile.ApiKey = AiApiKeyBox.Password;
+            }
+        }
+    }
+
+    private void OcrCredentialsBox_OnPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingPasswords || OcrProfilesList.SelectedItem is not OcrProfileDraft profile)
+        {
+            return;
+        }
+
+        foreach (var sharedProfile in _ocrProfiles.Where(candidate =>
+                     string.Equals(
+                         candidate.CredentialName,
+                         profile.CredentialName,
+                         StringComparison.Ordinal)))
+        {
+            sharedProfile.SecretId = OcrSecretIdBox.Password;
+            sharedProfile.SecretKey = OcrSecretKeyBox.Password;
+            sharedProfile.SecurityToken = OcrSecurityTokenBox.Password;
+        }
+    }
+
+    private void OcrProviderCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (OcrProfilesList.SelectedItem is OcrProfileDraft profile &&
+            OcrProviderCombo.SelectedItem is OcrProviderKind kind)
+        {
+            profile.Kind = kind;
+        }
+
+        UpdateOcrFieldAvailability();
+    }
+
+    private void SetEditorsEnabled()
+    {
+        if (!IsInitialized)
+        {
+            return;
+        }
+
+        AiEditorPanel.IsEnabled = AiProfilesList.SelectedItem is AiProfileDraft;
+        OcrEditorPanel.IsEnabled = OcrProfilesList.SelectedItem is OcrProfileDraft;
+    }
+
+    private void UpdateOcrFieldAvailability()
+    {
+        if (!IsInitialized)
+        {
+            return;
+        }
+
+        var isWindows = (OcrProfilesList.SelectedItem as OcrProfileDraft)?.Kind ==
+                        OcrProviderKind.WindowsLocal;
+        OcrLanguageTagBox.IsEnabled = isWindows;
+        OcrRegionBox.IsEnabled = !isWindows;
+        OcrSecretIdBox.IsEnabled = !isWindows;
+        OcrSecretKeyBox.IsEnabled = !isWindows;
+        OcrSecurityTokenBox.IsEnabled = !isWindows;
+    }
+
+    private async void SaveSettings_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!TryBuildSettings(out var settings, out var error))
+        {
+            MessageBox.Show(this, error, "设置未保存", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        SaveButton.IsEnabled = false;
+        SaveStatusText.Text = "正在保存…";
+        try
+        {
+            await _settingsStore.SaveAsync(settings);
+
+            foreach (var credentialGroup in _aiProfiles.GroupBy(
+                         static profile => profile.CredentialName,
+                         StringComparer.Ordinal))
+            {
+                var apiKey = credentialGroup
+                    .Select(static profile => profile.ApiKey)
+                    .FirstOrDefault(static key => !string.IsNullOrWhiteSpace(key));
+                if (apiKey is null)
+                {
+                    await _settingsStore.DeleteApiKeyAsync(credentialGroup.Key);
+                }
+                else
+                {
+                    await _settingsStore.SetApiKeyAsync(credentialGroup.Key, apiKey);
+                }
+            }
+
+            foreach (var credentialGroup in _ocrProfiles
+                         .Where(static profile => profile.Kind != OcrProviderKind.WindowsLocal)
+                         .GroupBy(
+                             static profile => profile.CredentialName,
+                             StringComparer.Ordinal))
+            {
+                var draft = credentialGroup.FirstOrDefault(static profile =>
+                    !string.IsNullOrWhiteSpace(profile.SecretId) &&
+                    !string.IsNullOrWhiteSpace(profile.SecretKey));
+                if (draft is null)
+                {
+                    await _settingsStore.DeleteTencentCredentialsAsync(credentialGroup.Key);
+                }
+                else
+                {
+                    await _settingsStore.SetTencentCredentialsAsync(
+                        credentialGroup.Key,
+                        new TencentCredentials(
+                            draft.SecretId,
+                            draft.SecretKey,
+                            NullIfWhiteSpace(draft.SecurityToken)));
+                }
+            }
+
+            var activeAiCredentials = _aiProfiles
+                .Select(static profile => profile.CredentialName)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var credentialName in _deletedAiCredentialNames.Where(
+                         credentialName => !activeAiCredentials.Contains(credentialName)))
+            {
+                await _settingsStore.DeleteApiKeyAsync(credentialName);
+            }
+
+            var activeTencentCredentials = _ocrProfiles
+                .Where(static profile => profile.Kind != OcrProviderKind.WindowsLocal)
+                .Select(static profile => profile.CredentialName)
+                .ToHashSet(StringComparer.Ordinal);
+            var staleOcrCredentials = _deletedOcrCredentialNames
+                .Concat(_ocrProfiles
+                    .Where(static profile =>
+                        profile.StoredAsTencent &&
+                        profile.Kind == OcrProviderKind.WindowsLocal)
+                    .Select(static profile => profile.CredentialName))
+                .Distinct(StringComparer.Ordinal);
+            foreach (var credentialName in staleOcrCredentials.Where(
+                         credentialName => !activeTencentCredentials.Contains(credentialName)))
+            {
+                await _settingsStore.DeleteTencentCredentialsAsync(credentialName);
+            }
+
+            _deletedAiCredentialNames.Clear();
+            _deletedOcrCredentialNames.Clear();
+            foreach (var profile in _ocrProfiles)
+            {
+                profile.StoredAsTencent = profile.Kind != OcrProviderKind.WindowsLocal;
+            }
+
+            SaveStatusText.Text = $"已保存 · {DateTime.Now:HH:mm:ss}";
+            DialogResult = true;
+        }
+        catch (Exception exception)
+        {
+            SaveStatusText.Text = "保存失败";
+            MessageBox.Show(
+                this,
+                RedactException(exception),
+                "无法保存设置",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            SaveButton.IsEnabled = true;
+        }
+    }
+
+    private bool TryBuildSettings(out ApplicationSettings settings, out string error)
+    {
+        settings = new ApplicationSettings
+        {
+            LastPrinterName = _loadedSettings.LastPrinterName,
+            LastGridRows = _loadedSettings.LastGridRows,
+            LastGridColumns = _loadedSettings.LastGridColumns,
+        };
+        error = string.Empty;
+
+        foreach (var draft in _aiProfiles)
+        {
+            if (!TryBuildAiProfile(draft, out var profile, out error))
+            {
+                return false;
+            }
+
+            settings.AiProviders.Add(profile);
+        }
+
+        foreach (var draft in _ocrProfiles)
+        {
+            if (!TryBuildOcrProfile(draft, requireCredentials: false, out var profile, out error))
+            {
+                return false;
+            }
+
+            settings.OcrProviders.Add(profile);
+        }
+
+        foreach (var credentialGroup in _aiProfiles.GroupBy(
+                     static profile => profile.CredentialName,
+                     StringComparer.Ordinal))
+        {
+            var distinctKeys = credentialGroup
+                .Select(static profile => profile.ApiKey)
+                .Where(static key => !string.IsNullOrWhiteSpace(key))
+                .Distinct(StringComparer.Ordinal)
+                .Take(2)
+                .Count();
+            if (distinctKeys > 1)
+            {
+                error = $"共享凭据“{credentialGroup.Key}”的 AI 配置填写了不同 API Key。";
+                return false;
+            }
+        }
+
+        foreach (var credentialGroup in _ocrProfiles
+                     .Where(static profile => profile.Kind != OcrProviderKind.WindowsLocal)
+                     .GroupBy(
+                         static profile => profile.CredentialName,
+                         StringComparer.Ordinal))
+        {
+            var distinctCredentials = credentialGroup
+                .Where(static profile =>
+                    !string.IsNullOrWhiteSpace(profile.SecretId) &&
+                    !string.IsNullOrWhiteSpace(profile.SecretKey))
+                .Select(static profile => (
+                    profile.SecretId,
+                    profile.SecretKey,
+                    profile.SecurityToken))
+                .Distinct()
+                .Take(2)
+                .Count();
+            if (distinctCredentials > 1)
+            {
+                error = $"共享凭据“{credentialGroup.Key}”的 OCR 配置填写了不同腾讯云密钥。";
+                return false;
+            }
+        }
+
+        settings.SelectedAiProviderId = _aiProfiles.FirstOrDefault(static profile => profile.IsDefault)?.Id;
+        settings.SelectedOcrProviderId = _ocrProfiles.FirstOrDefault(static profile => profile.IsDefault)?.Id;
+        return true;
+    }
+
+    private static bool TryBuildAiProfile(
+        AiProfileDraft? draft,
+        out AiProviderProfile profile,
+        out string error)
+    {
+        profile = null!;
+        error = string.Empty;
+        if (draft is null)
+        {
+            error = "请先选择一个 AI 配置。";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(draft.DisplayName))
+        {
+            error = "AI 配置名称不能为空。";
+            return false;
+        }
+
+        if (!Uri.TryCreate(draft.BaseUrl, UriKind.Absolute, out var baseUri) ||
+            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
+        {
+            error = $"AI 配置“{draft.DisplayName}”的 Base URL 必须是绝对 HTTP(S) 地址。";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(draft.Model))
+        {
+            error = $"AI 配置“{draft.DisplayName}”的模型不能为空。";
+            return false;
+        }
+
+        if (!TryParseInt(draft.TimeoutText, 1, 600, out var timeout))
+        {
+            error = $"AI 配置“{draft.DisplayName}”的超时必须是 1–600 秒。";
+            return false;
+        }
+
+        double? temperature = null;
+        if (!string.IsNullOrWhiteSpace(draft.TemperatureText))
+        {
+            if (!TryParseDouble(draft.TemperatureText, out var parsedTemperature) ||
+                parsedTemperature is < 0 or > 2)
+            {
+                error = $"AI 配置“{draft.DisplayName}”的温度必须留空或处于 0–2。";
+                return false;
+            }
+
+            temperature = parsedTemperature;
+        }
+
+        if (!TryParseInt(draft.MaxOutputTokensText, 1, 200_000, out var maxOutputTokens))
+        {
+            error = $"AI 配置“{draft.DisplayName}”的输出长度必须是 1–200000 Token。";
+            return false;
+        }
+
+        profile = new AiProviderProfile(
+            draft.Id,
+            draft.DisplayName.Trim(),
+            baseUri,
+            draft.Model.Trim(),
+            draft.Protocol,
+            draft.CredentialName,
+            timeout,
+            temperature,
+            maxOutputTokens,
+            NullIfWhiteSpace(draft.DefaultPrompt));
+        return true;
+    }
+
+    private static bool TryBuildOcrProfile(
+        OcrProfileDraft? draft,
+        bool requireCredentials,
+        out OcrProviderProfile profile,
+        out string error)
+    {
+        profile = null!;
+        error = string.Empty;
+        if (draft is null)
+        {
+            error = "请先选择一个 OCR 配置。";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(draft.DisplayName))
+        {
+            error = "OCR 配置名称不能为空。";
+            return false;
+        }
+
+        if (!TryParseInt(draft.TimeoutText, 1, 600, out var timeout))
+        {
+            error = $"OCR 配置“{draft.DisplayName}”的超时必须是 1–600 秒。";
+            return false;
+        }
+
+        var isTencent = draft.Kind != OcrProviderKind.WindowsLocal;
+        if (isTencent && string.IsNullOrWhiteSpace(draft.Region))
+        {
+            error = $"OCR 配置“{draft.DisplayName}”的腾讯云 Region 不能为空。";
+            return false;
+        }
+
+        var hasSecretId = !string.IsNullOrWhiteSpace(draft.SecretId);
+        var hasSecretKey = !string.IsNullOrWhiteSpace(draft.SecretKey);
+        if (isTencent && (requireCredentials || hasSecretId || hasSecretKey) &&
+            (!hasSecretId || !hasSecretKey))
+        {
+            error = $"OCR 配置“{draft.DisplayName}”需要同时填写 Secret ID 与 Secret Key。";
+            return false;
+        }
+
+        profile = new OcrProviderProfile(
+            draft.Id,
+            draft.DisplayName.Trim(),
+            draft.Kind,
+            isTencent ? draft.CredentialName : null,
+            isTencent ? draft.Region.Trim() : "ap-guangzhou",
+            isTencent ? null : NullIfWhiteSpace(draft.LanguageTag),
+            timeout);
+        return true;
+    }
+
+    private void ChooseSampleImage_OnClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择 OCR 测试图片",
+            Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|所有文件|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            SampleImagePathBox.Text = dialog.FileName;
+        }
+    }
+
+    private async void TestOcr_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!TryBuildOcrProfile(
+                OcrProfilesList.SelectedItem as OcrProfileDraft,
+                requireCredentials: true,
+                out var profile,
+                out var error) ||
+            !TryGetSamplePath(out var samplePath, out error))
+        {
+            ShowDiagnosticInputError(error);
+            return;
+        }
+
+        await RunDiagnosticAsync(
+            "OCR 样图测试",
+            async cancellationToken =>
+            {
+                var stopwatch = Stopwatch.StartNew();
+                var input = new OcrInput(1, 1, await File.ReadAllBytesAsync(samplePath, cancellationToken), samplePath);
+                var result = await CreateOcrRecognizer(profile).RecognizeAsync(input, cancellationToken);
+                stopwatch.Stop();
+                return new DiagnosticResult(
+                    "成功",
+                    stopwatch.Elapsed,
+                    result.RequestId is null
+                        ? "本地 OCR"
+                        : $"RequestId: {result.RequestId}",
+                    null,
+                    result.Text);
+            });
+    }
+
+    private async void TestAi_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!TryBuildAiProfile(
+                AiProfilesList.SelectedItem as AiProfileDraft,
+                out var profile,
+                out var error))
+        {
+            ShowDiagnosticInputError(error);
+            return;
+        }
+
+        var apiKey = (AiProfilesList.SelectedItem as AiProfileDraft)?.ApiKey ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(apiKey) &&
+            ProviderProfiles.RequiresApiKey(profile))
+        {
+            ShowDiagnosticInputError("请先填写当前 AI 配置的 API Key。");
+            return;
+        }
+
+        await RunDiagnosticAsync(
+            "AI 连接测试",
+            async cancellationToken =>
+            {
+                var result = await new AiClient(_httpClient).SendPromptAsync(
+                    profile,
+                    apiKey,
+                    new AiPrompt(
+                        "请仅回复 OK。",
+                        SystemPrompt: null,
+                        MaxOutputTokens: Math.Min(16, profile.MaxOutputTokens),
+                        Temperature: 0),
+                    cancellationToken);
+                return new DiagnosticResult(
+                    "成功",
+                    result.Latency,
+                    FormatTransport(result.StatusCode, result.RequestId),
+                    result.Tokens,
+                    result.Text);
+            });
+    }
+
+    private async void TestChain_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!TryBuildOcrProfile(
+                OcrProfilesList.SelectedItem as OcrProfileDraft,
+                requireCredentials: true,
+                out var ocrProfile,
+                out var error) ||
+            !TryBuildAiProfile(
+                AiProfilesList.SelectedItem as AiProfileDraft,
+                out var aiProfile,
+                out error) ||
+            !TryGetSamplePath(out var samplePath, out error))
+        {
+            ShowDiagnosticInputError(error);
+            return;
+        }
+
+        var apiKey = (AiProfilesList.SelectedItem as AiProfileDraft)?.ApiKey ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(apiKey) &&
+            ProviderProfiles.RequiresApiKey(aiProfile))
+        {
+            ShowDiagnosticInputError("请先填写当前 AI 配置的 API Key。");
+            return;
+        }
+
+        await RunDiagnosticAsync(
+            "OCR → AI 链路测试",
+            async cancellationToken =>
+            {
+                var stopwatch = Stopwatch.StartNew();
+                var input = new OcrInput(1, 1, await File.ReadAllBytesAsync(samplePath, cancellationToken), samplePath);
+                var ocrResult = await CreateOcrRecognizer(ocrProfile).RecognizeAsync(input, cancellationToken);
+                if (string.IsNullOrWhiteSpace(ocrResult.Text))
+                {
+                    throw new InvalidDataException("OCR 没有识别出可发送给 AI 的文本。");
+                }
+
+                const int maximumDiagnosticInputCharacters = 2000;
+                var diagnosticOcrText = ocrResult.Text.Length <= maximumDiagnosticInputCharacters
+                    ? ocrResult.Text
+                    : ocrResult.Text[..maximumDiagnosticInputCharacters];
+                var aiResult = await new AiClient(_httpClient).SendPromptAsync(
+                    aiProfile,
+                    apiKey,
+                    new AiPrompt(
+                        diagnosticOcrText,
+                        "这是一条连接链路测试。请只回复“链路正常”。",
+                        MaxOutputTokens: Math.Min(64, aiProfile.MaxOutputTokens),
+                        Temperature: 0),
+                    cancellationToken);
+                stopwatch.Stop();
+                var requestIds = new[]
+                    {
+                        ocrResult.RequestId is null ? null : $"OCR {ocrResult.RequestId}",
+                        aiResult.RequestId is null ? null : $"AI {aiResult.RequestId}",
+                    }
+                    .Where(static value => value is not null);
+                var requestIdText = string.Join(" · ", requestIds);
+                var transport = $"HTTP {(int)aiResult.StatusCode} ({aiResult.StatusCode})";
+                if (!string.IsNullOrEmpty(requestIdText))
+                {
+                    transport += $" · RequestId: {requestIdText}";
+                }
+
+                return new DiagnosticResult(
+                    "成功",
+                    stopwatch.Elapsed,
+                    transport,
+                    aiResult.Tokens,
+                    $"OCR：{Environment.NewLine}{ocrResult.Text}{Environment.NewLine}{Environment.NewLine}" +
+                    $"AI：{Environment.NewLine}{aiResult.Text}");
+            });
+    }
+
+    private IOcrRecognizer CreateOcrRecognizer(OcrProviderProfile profile)
+    {
+        if (profile.Kind == OcrProviderKind.WindowsLocal)
+        {
+            return new WindowsOcrRecognizer(profile);
+        }
+
+        if (OcrProfilesList.SelectedItem is not OcrProfileDraft draft)
+        {
+            throw new InvalidOperationException("没有选中的 OCR 配置。");
+        }
+
+        return new TencentOcrRecognizer(
+            _httpClient,
+            profile,
+            new TencentCredentials(
+                draft.SecretId,
+                draft.SecretKey,
+                NullIfWhiteSpace(draft.SecurityToken)));
+    }
+
+    private async Task RunDiagnosticAsync(
+        string operationName,
+        Func<CancellationToken, Task<DiagnosticResult>> operation)
+    {
+        _diagnosticCancellation?.Dispose();
+        _diagnosticCancellation = new CancellationTokenSource();
+        SetDiagnosticBusy(true);
+        DiagnosticStatusText.Text = $"{operationName}运行中…";
+        DiagnosticElapsedText.Text = "—";
+        DiagnosticTransportText.Text = "—";
+        DiagnosticTokensText.Text = "—";
+        DiagnosticReplyBox.Text = string.Empty;
+        DiagnosticErrorBox.Text = string.Empty;
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            var result = await operation(_diagnosticCancellation.Token);
+            stopwatch.Stop();
+            DiagnosticStatusText.Text = result.Status;
+            DiagnosticElapsedText.Text = FormatElapsed(result.Elapsed);
+            DiagnosticTransportText.Text = result.Transport;
+            DiagnosticTokensText.Text = FormatTokens(result.Tokens);
+            DiagnosticReplyBox.Text = result.Reply;
+        }
+        catch (OperationCanceledException)
+        {
+            stopwatch.Stop();
+            DiagnosticStatusText.Text = "已取消";
+            DiagnosticElapsedText.Text = FormatElapsed(stopwatch.Elapsed);
+        }
+        catch (Exception exception)
+        {
+            stopwatch.Stop();
+            DiagnosticStatusText.Text = exception is TimeoutException ? "超时" : "失败";
+            DiagnosticElapsedText.Text = exception is IntelligenceRequestException requestException
+                ? FormatElapsed(requestException.Latency)
+                : FormatElapsed(stopwatch.Elapsed);
+            DiagnosticTransportText.Text = exception is IntelligenceRequestException intelligenceException
+                ? FormatTransport(intelligenceException.StatusCode, intelligenceException.RequestId)
+                : "—";
+            DiagnosticErrorBox.Text = RedactException(exception);
+        }
+        finally
+        {
+            SetDiagnosticBusy(false);
+        }
+    }
+
+    private void CancelTest_OnClick(object sender, RoutedEventArgs e) =>
+        _diagnosticCancellation?.Cancel();
+
+    private void SetDiagnosticBusy(bool isBusy)
+    {
+        TestOcrButton.IsEnabled = !isBusy;
+        TestAiButton.IsEnabled = !isBusy;
+        TestChainButton.IsEnabled = !isBusy;
+        CancelTestButton.IsEnabled = isBusy;
+    }
+
+    private void ShowDiagnosticInputError(string error)
+    {
+        DiagnosticStatusText.Text = "输入无效";
+        DiagnosticElapsedText.Text = "—";
+        DiagnosticTransportText.Text = "—";
+        DiagnosticTokensText.Text = "—";
+        DiagnosticReplyBox.Text = string.Empty;
+        DiagnosticErrorBox.Text = DiagnosticRedactor.Redact(error);
+    }
+
+    private bool TryGetSamplePath(out string path, out string error)
+    {
+        path = SampleImagePathBox.Text;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            error = "请先选择一张存在的 OCR 测试图片。";
+            return false;
+        }
+
+        error = string.Empty;
+        return true;
+    }
+
+    private string RedactException(Exception exception)
+    {
+        var sensitiveValues = new List<string?>();
+        sensitiveValues.AddRange(_aiProfiles.Select(static profile => profile.ApiKey));
+        foreach (var profile in _ocrProfiles)
+        {
+            sensitiveValues.Add(profile.SecretId);
+            sensitiveValues.Add(profile.SecretKey);
+            sensitiveValues.Add(profile.SecurityToken);
+        }
+
+        return DiagnosticRedactor.Redact(exception.Message, sensitiveValues.ToArray());
+    }
+
+    private static string FormatTransport(System.Net.HttpStatusCode? statusCode, string? requestId)
+    {
+        var values = new List<string>();
+        if (statusCode is { } status)
+        {
+            values.Add($"HTTP {(int)status} ({status})");
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestId))
+        {
+            values.Add($"RequestId: {requestId}");
+        }
+
+        return values.Count == 0 ? "—" : string.Join(" · ", values);
+    }
+
+    private static string FormatTokens(TokenUsage? tokens) =>
+        tokens is null
+            ? "—"
+            : $"输入 {tokens.InputTokens} · 输出 {tokens.OutputTokens} · 总计 {tokens.TotalTokens}";
+
+    private static string FormatElapsed(TimeSpan elapsed) =>
+        $"{elapsed.TotalMilliseconds:N0} ms";
+
+    private static bool TryParseInt(string text, int minimum, int maximum, out int value) =>
+        int.TryParse(text, NumberStyles.Integer, CultureInfo.CurrentCulture, out value) &&
+        value >= minimum &&
+        value <= maximum;
+
+    private static bool TryParseDouble(string text, out double value) =>
+        (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) ||
+         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) &&
+        double.IsFinite(value);
+
+    private static string? NullIfWhiteSpace(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private void Close_OnClick(object sender, RoutedEventArgs e) => Close();
+
+    private sealed record DiagnosticResult(
+        string Status,
+        TimeSpan Elapsed,
+        string Transport,
+        TokenUsage? Tokens,
+        string Reply);
+}
+
+internal abstract class ProviderProfileDraft : INotifyPropertyChanged
+{
+    private string _displayName;
+    private bool _isDefault;
+
+    protected ProviderProfileDraft(string id, string displayName, bool isDefault)
+    {
+        Id = id;
+        _displayName = displayName;
+        _isDefault = isDefault;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Id { get; }
+
+    public string DisplayName
+    {
+        get => _displayName;
+        set
+        {
+            if (_displayName == value)
+            {
+                return;
+            }
+
+            _displayName = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ListLabel));
+        }
+    }
+
+    public bool IsDefault
+    {
+        get => _isDefault;
+        set
+        {
+            if (_isDefault == value)
+            {
+                return;
+            }
+
+            _isDefault = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ListLabel));
+        }
+    }
+
+    public string ListLabel =>
+        $"{(string.IsNullOrWhiteSpace(DisplayName) ? "未命名配置" : DisplayName)}{(IsDefault ? "  ·  默认" : string.Empty)}";
+
+    protected void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+internal sealed class AiProfileDraft : ProviderProfileDraft
+{
+    private AiProfileDraft(
+        string id,
+        string displayName,
+        bool isDefault,
+        AiProtocol protocol,
+        string baseUrl,
+        string model,
+        string credentialName,
+        string timeoutText,
+        string temperatureText,
+        string maxOutputTokensText,
+        string defaultPrompt,
+        string apiKey)
+        : base(id, displayName, isDefault)
+    {
+        Protocol = protocol;
+        BaseUrl = baseUrl;
+        Model = model;
+        CredentialName = credentialName;
+        TimeoutText = timeoutText;
+        TemperatureText = temperatureText;
+        MaxOutputTokensText = maxOutputTokensText;
+        DefaultPrompt = defaultPrompt;
+        ApiKey = apiKey;
+    }
+
+    public AiProtocol Protocol { get; set; }
+
+    public string BaseUrl { get; set; }
+
+    public string Model { get; set; }
+
+    public string CredentialName { get; }
+
+    public string TimeoutText { get; set; }
+
+    public string TemperatureText { get; set; }
+
+    public string MaxOutputTokensText { get; set; }
+
+    public string DefaultPrompt { get; set; }
+
+    public string ApiKey { get; set; }
+
+    public static AiProfileDraft CreateNew(bool isDefault)
+    {
+        var id = $"ai-{Guid.NewGuid():N}";
+        return new AiProfileDraft(
+            id,
+            "新 AI 配置",
+            isDefault,
+            AiProtocol.OpenAiChatCompletions,
+            "https://api.openai.com/",
+            string.Empty,
+            id,
+            "90",
+            "0.2",
+            "4096",
+            string.Empty,
+            string.Empty);
+    }
+
+    public static AiProfileDraft FromProfile(
+        AiProviderProfile profile,
+        string apiKey,
+        bool isDefault) =>
+        new(
+            profile.Id,
+            profile.DisplayName,
+            isDefault,
+            profile.Protocol,
+            profile.BaseUri.AbsoluteUri,
+            profile.Model,
+            profile.CredentialName,
+            profile.TimeoutSeconds.ToString(CultureInfo.InvariantCulture),
+            profile.Temperature?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            profile.MaxOutputTokens.ToString(CultureInfo.InvariantCulture),
+            profile.DefaultPrompt ?? string.Empty,
+            apiKey);
+}
+
+internal sealed class OcrProfileDraft : ProviderProfileDraft
+{
+    private OcrProfileDraft(
+        string id,
+        string displayName,
+        bool isDefault,
+        OcrProviderKind kind,
+        string credentialName,
+        string region,
+        string languageTag,
+        string timeoutText,
+        string secretId,
+        string secretKey,
+        string securityToken,
+        bool storedAsTencent)
+        : base(id, displayName, isDefault)
+    {
+        Kind = kind;
+        CredentialName = credentialName;
+        Region = region;
+        LanguageTag = languageTag;
+        TimeoutText = timeoutText;
+        SecretId = secretId;
+        SecretKey = secretKey;
+        SecurityToken = securityToken;
+        StoredAsTencent = storedAsTencent;
+    }
+
+    public OcrProviderKind Kind { get; set; }
+
+    public string CredentialName { get; }
+
+    public string Region { get; set; }
+
+    public string LanguageTag { get; set; }
+
+    public string TimeoutText { get; set; }
+
+    public string SecretId { get; set; }
+
+    public string SecretKey { get; set; }
+
+    public string SecurityToken { get; set; }
+
+    public bool StoredAsTencent { get; set; }
+
+    public static OcrProfileDraft CreateNew(bool isDefault)
+    {
+        var id = $"ocr-{Guid.NewGuid():N}";
+        return new OcrProfileDraft(
+            id,
+            "Windows 本地 OCR",
+            isDefault,
+            OcrProviderKind.WindowsLocal,
+            id,
+            "ap-guangzhou",
+            string.Empty,
+            "60",
+            string.Empty,
+            string.Empty,
+            string.Empty,
+            storedAsTencent: false);
+    }
+
+    public static OcrProfileDraft FromProfile(
+        OcrProviderProfile profile,
+        TencentCredentials? credentials,
+        bool isDefault) =>
+        new(
+            profile.Id,
+            profile.DisplayName,
+            isDefault,
+            profile.Kind,
+            profile.CredentialName ?? profile.Id,
+            profile.Region,
+            profile.LanguageTag ?? string.Empty,
+            profile.TimeoutSeconds.ToString(CultureInfo.InvariantCulture),
+            credentials?.SecretId ?? string.Empty,
+            credentials?.SecretKey ?? string.Empty,
+            credentials?.SecurityToken ?? string.Empty,
+            storedAsTencent: profile.Kind != OcrProviderKind.WindowsLocal);
+}

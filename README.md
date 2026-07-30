@@ -1,0 +1,87 @@
+# 纸匠 PaperCraft
+
+纸匠是一款面向 Windows 的本地图片 / PDF 排版打印工具。
+
+它把素材导入、等分排版、真实纸张预览、OCR 识别、AI 报销条目整理和打印集中在一条简洁工作流中，适合票据、证件、二维码、标签及日常办公资料。
+
+![纸匠主界面](docs/images/papercraft-main-public.png)
+
+## 主要特性
+
+- 支持 JPG、PNG、WebP、BMP、TIFF、剪贴板图片和按页导入 PDF。
+- 支持 A4、A5、自定义毫米纸张、横竖方向、页边距和槽间距。
+- 可从纸张上、下、左、右增减槽位，已有素材按原顺序紧凑重排。
+- 图片默认完整等比显示且不裁切，也支持填满裁切、源 DPI 和左右旋转。
+- 支持拖入、粘贴、拖动换位、页面插入 / 删除 / 移动、撤销与重做。
+- 使用版本化 `.pcraft` 工程保存版式、素材副本、OCR 文本和 AI 输出。
+- 动态读取 Windows 打印驱动的纸张与双面能力，记住上次打印机，默认单面。
+- 支持 Windows 本地 OCR、腾讯云票据 OCR 与高精度通用 OCR。
+- 支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 及兼容服务。
+- 可将 OCR 内容整理为可编辑、可复制的报销文本。
+- 打印任务成功提交后，可选择将符合条件的源文件移入 Windows 回收站。
+
+## 下载与使用
+
+1. 从 [Releases](https://github.com/aiy365/PaperCraft/releases/latest) 下载 `PaperCraft-win-x64-*.zip`。
+2. 解压到任意本地目录。
+3. 运行 `PaperCraft.exe`。
+4. 导入图片或 PDF，调整纸张、方向和槽位。
+5. 按需识别、整理并选择打印机提交任务。
+
+程序为自包含便携版，目标电脑不需要另行安装 .NET Runtime。
+
+如需使用腾讯云 OCR 或 AI，请先在“连接设置”中填写自己的连接信息并运行测试。发布包不包含作者或用户的任何连接配置。
+
+> 当前版本尚未进行商业代码签名，Windows 可能显示 SmartScreen 提示。请只从本仓库 Releases 下载，并核对 Release 中的 SHA-256。
+
+## 隐私与安全
+
+- 工程、缓存和设置默认保存在本机。
+- OCR 与 AI 仅在用户主动点击识别或连接测试时调用。
+- API Key 和腾讯云凭据使用 Windows DPAPI 按当前用户加密。
+- 日志不默认记录票据正文，也不保存明文密钥。
+- 源文件回收仅在整个打印任务成功提交 Windows 队列后执行。
+- 网络路径、部分打印的 PDF 或不支持回收站的文件不会退化为永久删除。
+- 仓库忽略 `.pcraft`、`settings.json`、`.env`、恢复文件、日志和发布产物。
+- 打包脚本发现设置、工程、源码、日志或密钥文件类型时会直接终止。
+
+## 系统要求
+
+- Windows 10 19041 或更高版本
+- x64 处理器
+- 已正确安装的 Windows 打印机驱动
+- 云端 OCR / AI 功能需要网络连接及相应服务商账户
+
+## 从源码构建
+
+需要 Windows 和 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
+
+```powershell
+dotnet restore PaperCraft.slnx
+dotnet build PaperCraft.slnx -c Release --no-restore
+dotnet test PaperCraft.slnx -c Release --no-build --no-restore
+```
+
+生成 Windows x64 自包含便携包：
+
+```powershell
+.\scripts\package-portable.ps1 -Version 0.1.0
+```
+
+解决方案保持三层：
+
+- `src/PaperCraft.App`：WPF 界面与 Windows、OCR、AI、打印适配。
+- `src/PaperCraft.Core`：毫米布局、分页、工程包和源文件处理规则。
+- `tests/PaperCraft.Tests`：布局、渲染、打印票据、OCR、AI 与编辑流程测试。
+
+## 已知边界
+
+- 目前仅支持 Windows x64。
+- 不支持加密 PDF、云同步或自动提交财务系统。
+- 双面方式、纸张能力和最终输出取决于打印机驱动。
+- 云端 OCR / AI 费用由使用者配置的服务商账户承担。
+- “已提交 Windows 打印队列”不等于打印机已经物理出纸。
+
+## 许可证
+
+本项目使用 [MIT License](LICENSE)。

@@ -1,0 +1,1670 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.IO;
+using System.Net.Http;
+using System.Printing;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using PaperCraft.App.Services.Files;
+using PaperCraft.App.Services.Importing;
+using PaperCraft.App.Services.Intelligence;
+using PaperCraft.App.Services.Printing;
+using PaperCraft.App.Services.Rendering;
+using PaperCraft.App.Services.Settings;
+using PaperCraft.App.ViewModels;
+using PaperCraft.App.Views;
+using PaperCraft.Core;
+using CoreOrientation = PaperCraft.Core.PageOrientation;
+using PrintOrientation = System.Printing.PageOrientation;
+
+namespace PaperCraft.App;
+
+public partial class MainWindow : Window
+{
+    private readonly MainWindowViewModel _viewModel = new();
+    private readonly WpfPrinterCatalog _printerCatalog = new();
+    private readonly WpfPrintTicketService _printTicketService = new();
+    private readonly WpfPrintJobService _printJobService = new();
+    private readonly SafeSourceFileService _sourceFileService = new();
+    private readonly WpfPageRenderService _pageRenderer = new();
+    private readonly PdfPageRenderer _pdfRenderer = new();
+    private readonly LocalSettingsStore _settingsStore = new();
+    private readonly HttpClient _httpClient = new();
+    private readonly DispatcherTimer _recoveryTimer;
+    private readonly string _recoveryPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PaperCraft",
+        "Recovery",
+        "autosave.pcraft");
+    private ApplicationSettings _settings = new();
+    private PrinterCapabilitiesSnapshot? _printerCapabilities;
+    private CancellationTokenSource? _operationCancellation;
+    private bool _allowClose;
+    private bool _isBusy;
+    private bool _isSavingRecovery;
+    private bool _isClosing;
+    private bool _startupPreferencesApplied;
+    private long _lastRecoveryVersion = -1;
+
+    public MainWindow()
+    {
+        _httpClient.Timeout = Timeout.InfiniteTimeSpan;
+        InitializeComponent();
+        DataContext = _viewModel;
+
+        PaperPreview.SlotSelected += (_, index) => _viewModel.SelectedSlotIndex = index;
+        PaperPreview.SlotSwapRequested += (_, move) => _viewModel.SwapSlots(move.Source, move.Target);
+        _viewModel.Pages.CollectionChanged += Pages_CollectionChanged;
+        _recoveryTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(20),
+        };
+        _recoveryTimer.Tick += RecoveryTimer_Tick;
+        Loaded += MainWindow_Loaded;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        await RunUiOperationAsync(
+            async token =>
+            {
+                CleanupStalePrintCaches();
+                await LoadSettingsAsync(token);
+                RefreshPrinters();
+                await TryRestoreRecoveryAsync(token);
+            },
+            "初始化失败");
+        _recoveryTimer.Start();
+    }
+
+    private void Pages_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_viewModel.Pages.Count > 0)
+        {
+            CustomPageRangeText.Text = $"1-{_viewModel.Pages.Count}";
+        }
+    }
+
+    private async void ImportFiles_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = CreateImportDialog("导入图片或 PDF");
+        if (dialog.ShowDialog(this) == true)
+        {
+            await ImportPathsAsync(dialog.FileNames);
+        }
+    }
+
+    private async void ImportIntoSelectedSlot_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = CreateImportDialog("导入到当前槽位");
+        if (dialog.ShowDialog(this) == true)
+        {
+            await ImportPathsAsync(dialog.FileNames, replaceSelectedSlot: true);
+        }
+    }
+
+    private async void PasteIntoSelectedSlot_Click(object sender, RoutedEventArgs e) =>
+        await PasteClipboardAsync(replaceSelectedSlot: true);
+
+    private static OpenFileDialog CreateImportDialog(string title) =>
+        new()
+        {
+            Title = title,
+            Multiselect = true,
+            Filter = "支持的素材|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;*.pdf|" +
+                     "图片|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff|PDF|*.pdf|所有文件|*.*",
+        };
+
+    private async Task ImportPathsAsync(IEnumerable<string> paths)
+    {
+        await ImportPathsAsync(paths, replaceSelectedSlot: false);
+    }
+
+    private async Task ImportPathsAsync(
+        IEnumerable<string> paths,
+        bool replaceSelectedSlot)
+    {
+        var supported = paths
+            .Where(AssetImportService.IsSupportedFile)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (supported.Length == 0)
+        {
+            ShowInformation("没有可导入的图片或 PDF。", "导入素材");
+            return;
+        }
+
+        await RunUiOperationAsync(
+            token => replaceSelectedSlot
+                ? _viewModel.ImportFilesIntoSelectedSlotAsync(supported, token)
+                : _viewModel.ImportFilesAsync(supported, token),
+            "导入失败");
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        {
+            await ImportPathsAsync(paths);
+        }
+    }
+
+    private void AssetList_MouseDoubleClick(object sender, MouseButtonEventArgs e) =>
+        _viewModel.AssignSelectedAssetToSlot();
+
+    private void AssignSelectedAsset_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.AssignSelectedAssetToSlot();
+
+    private void RemoveAsset_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.RemoveSelectedAsset();
+
+    private void AddPage_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.AddBlankPage();
+
+    private void DeletePage_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.DeleteCurrentPage();
+
+    private void MovePageUp_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.MoveCurrentPage(-1);
+
+    private void MovePageDown_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.MoveCurrentPage(1);
+
+    private void ClearSlot_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.ClearSelectedSlot();
+
+    private void RotateSlot_Click(object sender, RoutedEventArgs e)
+    {
+        var direction = sender switch
+        {
+            FrameworkElement { Tag: string tag } => tag,
+            _ => "Right",
+        };
+        if (string.Equals(direction, "Left", StringComparison.Ordinal))
+        {
+            _viewModel.RotateSelectedSlotLeft();
+            return;
+        }
+
+        _viewModel.RotateSelectedSlotRight();
+    }
+
+    private void SetSlotFitMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string mode })
+        {
+            return;
+        }
+
+        _viewModel.SetSelectedSlotFitMode(mode switch
+        {
+            "Contain" => FitMode.Contain,
+            "Cover" => FitMode.Cover,
+            "ActualSize" => FitMode.ActualSize,
+            _ => null,
+        });
+    }
+
+    private void OpenButtonMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button)
+        {
+            return;
+        }
+
+        menu.DataContext = button.DataContext;
+        menu.PlacementTarget = button;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void SetPaperKind_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string value } &&
+            Enum.TryParse<PaperKind>(value, out var paperKind))
+        {
+            _viewModel.PaperKind = paperKind;
+        }
+    }
+
+    private void SetOrientation_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string value } &&
+            Enum.TryParse<CoreOrientation>(value, out var orientation))
+        {
+            _viewModel.Orientation = orientation;
+        }
+    }
+
+    private void SetDefaultFitMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string value } &&
+            Enum.TryParse<FitMode>(value, out var fitMode))
+        {
+            _viewModel.DefaultFitMode = fitMode;
+        }
+    }
+
+    private void AdjustGridEdge_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string action })
+        {
+            return;
+        }
+
+        var parts = action.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 ||
+            !Enum.TryParse<GridEdge>(parts[0], out var edge) ||
+            !int.TryParse(parts[1], out var delta))
+        {
+            return;
+        }
+
+        _viewModel.AdjustGrid(edge, delta);
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e) => _viewModel.Undo();
+
+    private void Redo_Click(object sender, RoutedEventArgs e) => _viewModel.Redo();
+
+    private async void NewProject_Click(object sender, RoutedEventArgs e)
+    {
+        if (await ConfirmDiscardOrSaveAsync())
+        {
+            var currentRows = _viewModel.Rows;
+            var currentColumns = _viewModel.Columns;
+            DeleteRecoveryFile();
+            _viewModel.NewProject(
+                currentRows,
+                currentColumns,
+                GetDefaultAiProfile(_settings)?.DefaultPrompt);
+        }
+    }
+
+    private async void OpenProject_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmDiscardOrSaveAsync())
+        {
+            return;
+        }
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "打开纸匠工程",
+            Filter = "纸匠工程|*.pcraft|所有文件|*.*",
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        var opened = await RunUiOperationAsync(
+            token => _viewModel.LoadProjectAsync(dialog.FileName, token),
+            "打开工程失败");
+        if (opened)
+        {
+            DeleteRecoveryFile();
+        }
+    }
+
+    private async void SaveProject_Click(object sender, RoutedEventArgs e) =>
+        await SaveProjectWithDialogAsync();
+
+    private async Task<bool> SaveProjectWithDialogAsync()
+    {
+        var path = _viewModel.ProjectPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "保存纸匠工程",
+                Filter = "纸匠工程|*.pcraft",
+                DefaultExt = ".pcraft",
+                AddExtension = true,
+                FileName = SanitizeFileName(_viewModel.ProjectName),
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                return false;
+            }
+
+            path = dialog.FileName;
+        }
+
+        var saved = await RunUiOperationAsync(
+            token => _viewModel.SaveProjectAsync(path, token),
+            "保存工程失败");
+        if (saved)
+        {
+            DeleteRecoveryFile();
+        }
+
+        return saved;
+    }
+
+    private async void OpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new SettingsWindow(_settingsStore)
+        {
+            Owner = this,
+        };
+        if (window.ShowDialog() == true)
+        {
+            await RunUiOperationAsync(LoadSettingsAsync, "刷新设置失败");
+        }
+    }
+
+    private async Task LoadSettingsAsync(CancellationToken cancellationToken)
+    {
+        _settings = await _settingsStore.LoadAsync(cancellationToken);
+        var changed = EnsureDefaultProfiles(_settings);
+        if (changed)
+        {
+            await _settingsStore.SaveAsync(_settings, cancellationToken);
+        }
+
+        if (!_startupPreferencesApplied)
+        {
+            _viewModel.ApplyStartupPreferences(
+                _settings.LastGridRows,
+                _settings.LastGridColumns,
+                GetDefaultAiProfile(_settings)?.DefaultPrompt);
+            _startupPreferencesApplied = true;
+        }
+    }
+
+    private async Task TryRestoreRecoveryAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_recoveryPath))
+        {
+            return;
+        }
+
+        var result = MessageBox.Show(
+            this,
+            "检测到上次未正常关闭时保存的恢复工程。\n\n是否现在恢复？",
+            "纸匠工程恢复",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (result == MessageBoxResult.No)
+        {
+            DeleteRecoveryFile();
+            return;
+        }
+
+        await _viewModel.LoadRecoveryAsync(_recoveryPath, cancellationToken);
+    }
+
+    private async void RecoveryTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_isBusy ||
+            _isSavingRecovery ||
+            !_viewModel.IsDirty ||
+            _lastRecoveryVersion == _viewModel.ChangeVersion)
+        {
+            return;
+        }
+
+        _isSavingRecovery = true;
+        var versionBeingSaved = _viewModel.ChangeVersion;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_recoveryPath)!);
+            await _viewModel.SaveRecoveryAsync(_recoveryPath);
+            _lastRecoveryVersion = versionBeingSaved;
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _viewModel.StatusMessage =
+                $"自动恢复副本保存失败：{exception.Message}";
+        }
+        finally
+        {
+            _isSavingRecovery = false;
+        }
+    }
+
+    private void DeleteRecoveryFile()
+    {
+        try
+        {
+            if (File.Exists(_recoveryPath))
+            {
+                File.Delete(_recoveryPath);
+            }
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException)
+        {
+            _viewModel.StatusMessage =
+                $"旧恢复副本暂未清理：{exception.Message}";
+        }
+    }
+
+    private static bool EnsureDefaultProfiles(ApplicationSettings settings)
+    {
+        var changed = false;
+        if (settings.OcrProviders.Count == 0)
+        {
+            settings.OcrProviders.Add(ProviderProfiles.TencentGeneralInvoiceOcr("tencent-default"));
+            settings.OcrProviders.Add(ProviderProfiles.TencentGeneralAccurateOcr("tencent-default"));
+            settings.OcrProviders.Add(ProviderProfiles.WindowsLocalOcr("zh-Hans"));
+            settings.SelectedOcrProviderId = settings.OcrProviders[0].Id;
+            changed = true;
+        }
+
+        if (settings.AiProviders.Count == 0)
+        {
+            settings.AiProviders.Add(ProviderProfiles.MiniMaxTokenPlanChina("minimax-token-plan"));
+            settings.AiProviders.Add(new AiProviderProfile(
+                "local-openai",
+                "本机 / 局域网 OpenAI 兼容",
+                new Uri("http://127.0.0.1:11434/v1", UriKind.Absolute),
+                "请在设置中填写模型",
+                AiProtocol.OpenAiChatCompletions,
+                "local-openai",
+                DefaultPrompt: "请将 OCR 内容整理成清晰的报销条目，不确定的信息标记为待确认。"));
+            settings.AiProviders.Add(ProviderProfiles.VolcanoArk(
+                "volcano-ark",
+                "请在设置中填写 Endpoint ID"));
+            settings.SelectedAiProviderId = settings.AiProviders[0].Id;
+            changed = true;
+        }
+
+        if (!settings.OcrProviders.Any(profile =>
+                string.Equals(
+                    profile.Id,
+                    settings.SelectedOcrProviderId,
+                    StringComparison.Ordinal)))
+        {
+            settings.SelectedOcrProviderId = settings.OcrProviders.FirstOrDefault()?.Id;
+            changed = true;
+        }
+
+        if (!settings.AiProviders.Any(profile =>
+                string.Equals(
+                    profile.Id,
+                    settings.SelectedAiProviderId,
+                    StringComparison.Ordinal)))
+        {
+            settings.SelectedAiProviderId = settings.AiProviders.FirstOrDefault()?.Id;
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private static OcrProviderProfile? GetDefaultOcrProfile(ApplicationSettings settings) =>
+        settings.OcrProviders.FirstOrDefault(profile =>
+            string.Equals(
+                profile.Id,
+                settings.SelectedOcrProviderId,
+                StringComparison.Ordinal));
+
+    private static AiProviderProfile? GetDefaultAiProfile(ApplicationSettings settings) =>
+        settings.AiProviders.FirstOrDefault(profile =>
+            string.Equals(
+                profile.Id,
+                settings.SelectedAiProviderId,
+                StringComparison.Ordinal));
+
+    private void RefreshPrinters_Click(object sender, RoutedEventArgs e) => RefreshPrinters();
+
+    private void RefreshPrinters()
+    {
+        var selectedName = (PrinterCombo.SelectedItem as PrinterQueueInfo)?.Name;
+        var result = _printerCatalog.GetPrinters();
+        if (!result.IsSuccess || result.Value is null)
+        {
+            PrinterCombo.ItemsSource = null;
+            PrinterCapabilityText.Text = result.Error ?? "无法枚举 Windows 打印机。";
+            PrintButton.IsEnabled = false;
+            return;
+        }
+
+        PrinterCombo.ItemsSource = result.Value;
+        PrinterCombo.SelectedItem = result.Value.FirstOrDefault(printer =>
+                                        string.Equals(
+                                            printer.Name,
+                                            selectedName,
+                                            StringComparison.OrdinalIgnoreCase))
+                                    ?? result.Value.FirstOrDefault(printer =>
+                                        string.Equals(
+                                            printer.Name,
+                                            _settings.LastPrinterName,
+                                            StringComparison.OrdinalIgnoreCase))
+                                    ?? result.Value.FirstOrDefault(static printer => printer.IsDefault)
+                                    ?? result.Value.FirstOrDefault();
+        PrintButton.IsEnabled = result.Value.Count > 0;
+        if (result.Value.Count == 0)
+        {
+            PrinterCapabilityText.Text = "Windows 没有已安装的打印机。";
+        }
+    }
+
+    private void PrinterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PrinterCombo.SelectedItem is not PrinterQueueInfo printer)
+        {
+            _printerCapabilities = null;
+            DuplexCombo.ItemsSource = null;
+            PrintButton.IsEnabled = false;
+            return;
+        }
+
+        _settings.LastPrinterName = printer.Name;
+        var result = _printerCatalog.GetCapabilities(printer.Name);
+        if (!result.IsSuccess || result.Value is null)
+        {
+            _printerCapabilities = null;
+            DuplexCombo.ItemsSource = new[] { Duplexing.OneSided };
+            DuplexCombo.SelectedIndex = 0;
+            PrinterCapabilityText.Text = result.Error ?? "无法读取打印机驱动能力。";
+            PrintButton.IsEnabled = false;
+            return;
+        }
+
+        _printerCapabilities = result.Value;
+        var duplexModes = result.Value.DuplexModes
+            .Where(mode => mode is Duplexing.OneSided
+                or Duplexing.TwoSidedLongEdge
+                or Duplexing.TwoSidedShortEdge)
+            .Distinct()
+            .ToList();
+        if (!duplexModes.Contains(Duplexing.OneSided))
+        {
+            duplexModes.Insert(0, Duplexing.OneSided);
+        }
+
+        DuplexCombo.ItemsSource = duplexModes;
+        DuplexCombo.SelectedItem = Duplexing.OneSided;
+        PrintButton.IsEnabled = true;
+
+        _ = ApplyPrintableArea(result.Value);
+        var paperCount = result.Value.PaperSizes.Count;
+        var duplexText = duplexModes.Count > 1
+            ? string.Join(" / ", duplexModes.Select(DisplayDuplexCompact))
+            : "仅单面";
+        PrinterCapabilityText.Text =
+            $"{paperCount} 种驱动纸张 · {duplexText} · {DisplayPrinterStatus(printer.Status)}";
+    }
+
+    private static string DisplayPrinterStatus(PrintQueueStatus status)
+    {
+        if (status == PrintQueueStatus.None)
+        {
+            return "就绪";
+        }
+
+        var labels = new List<string>();
+        AddStatus(PrintQueueStatus.Printing, "打印中");
+        AddStatus(PrintQueueStatus.Processing, "处理中");
+        AddStatus(PrintQueueStatus.Busy, "忙碌");
+        AddStatus(PrintQueueStatus.Paused, "已暂停");
+        AddStatus(PrintQueueStatus.Offline, "离线");
+        AddStatus(PrintQueueStatus.PaperOut, "缺纸");
+        AddStatus(PrintQueueStatus.PaperJam, "卡纸");
+        AddStatus(PrintQueueStatus.DoorOpen, "舱门打开");
+        AddStatus(PrintQueueStatus.TonerLow, "墨粉不足");
+        AddStatus(PrintQueueStatus.NoToner, "墨粉用尽");
+        AddStatus(PrintQueueStatus.OutputBinFull, "出纸槽已满");
+        AddStatus(PrintQueueStatus.UserIntervention, "需要人工处理");
+        AddStatus(PrintQueueStatus.Error, "错误");
+        return labels.Count > 0
+            ? string.Join(" / ", labels)
+            : "需要关注";
+
+        void AddStatus(PrintQueueStatus flag, string label)
+        {
+            if (status.HasFlag(flag))
+            {
+                labels.Add(label);
+            }
+        }
+    }
+
+    private bool ApplyPrintableArea(PrinterCapabilitiesSnapshot capabilities)
+    {
+        if (capabilities.PrintableArea is not { } area)
+        {
+            return _viewModel.SetPrinterPrintableArea(null);
+        }
+
+        return _viewModel.SetPrinterPrintableArea(new RectMm(
+            UnitConversion.DipToMillimeters(area.OriginX),
+            UnitConversion.DipToMillimeters(area.OriginY),
+            UnitConversion.DipToMillimeters(area.Width),
+            UnitConversion.DipToMillimeters(area.Height)));
+    }
+
+    private static string DisplayDuplexCompact(Duplexing duplex) =>
+        duplex switch
+        {
+            Duplexing.TwoSidedLongEdge => "长边双面",
+            Duplexing.TwoSidedShortEdge => "短边双面",
+            _ => "单面",
+        };
+
+    private void PrintRangeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CustomPageRangeText is null)
+        {
+            return;
+        }
+
+        CustomPageRangeText.IsEnabled =
+            (PrintRangeCombo.SelectedItem as ComboBoxItem)?.Tag as string == "Custom";
+    }
+
+    private async void Print_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        if (PrinterCombo.SelectedItem is not PrinterQueueInfo printer)
+        {
+            ShowInformation("请先选择打印机。", "打印");
+            return;
+        }
+
+        if (!TryResolveSelectedPages(out var pageNumbers, out var rangeError))
+        {
+            ShowError(rangeError, "打印范围无效");
+            return;
+        }
+
+        if (!int.TryParse(CopiesText.Text, out var copies) || copies is < 1 or > 999)
+        {
+            ShowError("份数必须是 1 到 999 之间的整数。", "打印设置无效");
+            return;
+        }
+
+        PageSetup setup;
+        try
+        {
+            setup = _viewModel.CurrentPageSetup;
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException or ArgumentException)
+        {
+            ShowError(exception.Message, "当前版式无效");
+            return;
+        }
+
+        var ticketRequest = BuildTicketRequest(setup, copies);
+        var ticketResult = _printTicketService.Build(printer.Name, ticketRequest);
+        if (!ticketResult.IsReady || ticketResult.Ticket is null)
+        {
+            ShowError(
+                ticketResult.Error ?? "打印机驱动拒绝了当前设置。",
+                "无法提交打印任务");
+            return;
+        }
+
+        var exactCapabilities = _printerCatalog.GetCapabilities(printer.Name, ticketResult.Ticket);
+        if (!exactCapabilities.IsSuccess || exactCapabilities.Value is null)
+        {
+            ShowError(
+                exactCapabilities.Error ?? "驱动没有返回当前票据的可打印区域。",
+                "无法验证打印票据");
+            return;
+        }
+
+        if (!ApplyPrintableArea(exactCapabilities.Value))
+        {
+            ShowError(
+                _viewModel.StatusMessage,
+                "当前版式不适合打印机可打印区域");
+            return;
+        }
+
+        setup = _viewModel.CurrentPageSetup;
+        var manifest = _viewModel.CreateManifest();
+        var selectedPages = manifest.Pages
+            .Where(page => pageNumbers.Contains(page.Number))
+            .OrderBy(static page => page.Number)
+            .ToArray();
+        if (selectedPages.Length == 0)
+        {
+            ShowError("所选范围没有可打印页面。", "打印");
+            return;
+        }
+
+        var pageSize = new Size(
+            UnitConversion.MillimetersToDip(setup.Paper.Size.Width),
+            UnitConversion.MillimetersToDip(setup.Paper.Size.Height));
+        var printableArea = GetPaginatorPrintableArea(exactCapabilities.Value, pageSize);
+        var workingAssets = _viewModel.Assets.ToDictionary(
+            static asset => asset.Id,
+            static asset => asset.WorkingAsset);
+
+        var submitted = false;
+        var printCacheDirectory = CreatePrintCacheDirectory();
+        try
+        {
+            await RunUiOperationAsync(
+                async token =>
+                {
+                    _viewModel.StatusMessage = "正在准备 PDF 打印页…";
+                    var preparedPdfPages = await PreparePdfPrintPagesAsync(
+                        selectedPages,
+                        workingAssets,
+                        printCacheDirectory,
+                        token);
+                    var paginator = new CallbackDocumentPaginator(
+                        selectedPages.Length,
+                        pageSize,
+                        printableArea,
+                        context =>
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var page = selectedPages[context.PageIndex];
+                            var images = LoadPageImages(
+                                page,
+                                workingAssets,
+                                preparedPdfPages,
+                                token);
+                            return _pageRenderer.RenderPage(
+                                setup,
+                                page,
+                                manifest.DefaultFitMode,
+                                images);
+                        });
+
+                    _viewModel.StatusMessage = "正在向 Windows 打印队列提交任务…";
+                    var result = await _printJobService.SubmitAsync(
+                        printer.Name,
+                        ticketResult.Ticket,
+                        paginator,
+                        token);
+                    if (!result.IsSubmittedToQueue)
+                    {
+                        throw new InvalidOperationException(result.Message);
+                    }
+
+                    submitted = true;
+                    _viewModel.StatusMessage =
+                        "任务已提交 Windows 队列（这不代表已经物理出纸）";
+                },
+                "打印任务提交失败");
+        }
+        finally
+        {
+            try
+            {
+                DeletePrintCacheDirectory(printCacheDirectory);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                _viewModel.StatusMessage =
+                    $"打印临时文件稍后清理：{exception.Message}";
+            }
+        }
+
+        if (!submitted || RecycleAfterPrintCheck.IsChecked != true)
+        {
+            return;
+        }
+
+        RecycleEligibleSources(manifest, pageNumbers);
+    }
+
+    private PrintTicketRequest BuildTicketRequest(PageSetup setup, int copies)
+    {
+        var selectedDuplex = DuplexCombo.SelectedItem is Duplexing duplex
+            ? duplex
+            : Duplexing.OneSided;
+        Duplexing? requestedDuplex =
+            selectedDuplex == Duplexing.OneSided &&
+            _printerCapabilities?.DuplexModes.Count == 0
+                ? null
+                : selectedDuplex;
+        var request = new PrintTicketRequest
+        {
+            Orientation = setup.Paper.Orientation == CoreOrientation.Portrait
+                ? PrintOrientation.Portrait
+                : PrintOrientation.Landscape,
+            Duplex = requestedDuplex,
+            Copies = copies,
+        };
+
+        return setup.Paper.Kind switch
+        {
+            PaperKind.A4 => request with { PaperSizeName = PageMediaSizeName.ISOA4 },
+            PaperKind.A5 => request with { PaperSizeName = PageMediaSizeName.ISOA5 },
+            _ => request with
+            {
+                CustomPaperWidth = UnitConversion.MillimetersToDip(setup.Paper.PortraitSize.Width),
+                CustomPaperHeight = UnitConversion.MillimetersToDip(setup.Paper.PortraitSize.Height),
+            },
+        };
+    }
+
+    private static Rect GetPaginatorPrintableArea(
+        PrinterCapabilitiesSnapshot capabilities,
+        Size pageSize)
+    {
+        if (capabilities.PrintableArea is not { } area)
+        {
+            return new Rect(pageSize);
+        }
+
+        var x = Math.Clamp(area.OriginX, 0, Math.Max(0, pageSize.Width - 0.01));
+        var y = Math.Clamp(area.OriginY, 0, Math.Max(0, pageSize.Height - 0.01));
+        var width = Math.Clamp(area.Width, 0.01, pageSize.Width - x);
+        var height = Math.Clamp(area.Height, 0.01, pageSize.Height - y);
+        return new Rect(x, y, width, height);
+    }
+
+    private static IReadOnlyDictionary<Guid, BitmapSource> LoadPageImages(
+        ProjectPage page,
+        IReadOnlyDictionary<Guid, WorkingAsset> workingAssets,
+        IReadOnlyDictionary<Guid, string> preparedPdfPages,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<Guid, BitmapSource>();
+        foreach (var assetId in page.Slots
+                     .Where(static slot => slot.AssetId.HasValue)
+                     .Select(static slot => slot.AssetId!.Value)
+                     .Distinct())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!workingAssets.TryGetValue(assetId, out var workingAsset))
+            {
+                continue;
+            }
+
+            var sourcePath = workingAsset.Asset.Kind == AssetKind.PdfPage
+                ? preparedPdfPages.TryGetValue(assetId, out var preparedPath)
+                    ? preparedPath
+                    : throw new InvalidOperationException(
+                        $"PDF 页 {workingAsset.Asset.PdfPage!.PageNumber} 尚未准备完成。")
+                : workingAsset.CachedSourcePath;
+            result[assetId] = ImageLoader.LoadOriented(sourcePath);
+        }
+
+        return result;
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, string>> PreparePdfPrintPagesAsync(
+        IReadOnlyList<ProjectPage> pages,
+        IReadOnlyDictionary<Guid, WorkingAsset> workingAssets,
+        string cacheDirectory,
+        CancellationToken cancellationToken)
+    {
+        var pdfAssetIds = pages
+            .SelectMany(static page => page.Slots)
+            .Where(static slot => slot.AssetId.HasValue)
+            .Select(static slot => slot.AssetId!.Value)
+            .Distinct()
+            .Where(assetId =>
+                workingAssets.TryGetValue(assetId, out var asset) &&
+                asset.Asset.Kind == AssetKind.PdfPage)
+            .ToArray();
+        var prepared = new Dictionary<Guid, string>();
+        for (var index = 0; index < pdfAssetIds.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var assetId = pdfAssetIds[index];
+            var asset = workingAssets[assetId];
+            _viewModel.StatusMessage =
+                $"正在准备 PDF 打印页（{index + 1}/{pdfAssetIds.Length}）…";
+            var bytes = await _pdfRenderer.RenderPngAsync(
+                asset.CachedSourcePath,
+                asset.Asset.PdfPage!.PageNumber,
+                destinationWidth: 2600,
+                destinationHeight: 0,
+                cancellationToken);
+            var path = Path.Combine(cacheDirectory, $"{assetId:N}.png");
+            await File.WriteAllBytesAsync(path, bytes, cancellationToken);
+            prepared.Add(assetId, path);
+        }
+
+        return prepared;
+    }
+
+    private async Task<BitmapSource> LoadWorkingAssetBitmapAsync(
+        WorkingAsset workingAsset,
+        uint pdfWidth,
+        CancellationToken cancellationToken)
+    {
+        if (workingAsset.Asset.Kind == AssetKind.PdfPage)
+        {
+            return await _pdfRenderer.RenderThumbnailAsync(
+                workingAsset.CachedSourcePath,
+                workingAsset.Asset.PdfPage!.PageNumber,
+                pdfWidth,
+                cancellationToken);
+        }
+
+        return await Task.Run(
+            () => ImageLoader.LoadOriented(workingAsset.CachedSourcePath),
+            cancellationToken);
+    }
+
+    private void RecycleEligibleSources(
+        ProjectManifest manifest,
+        IReadOnlyCollection<int> printedPageNumbers)
+    {
+        var eligible = SourceCleanupEligibility.FindEligibleSources(
+            manifest,
+            printedPageNumbers);
+        var recycled = 0;
+        var failed = 0;
+        var failureMessages = new List<string>();
+        foreach (var source in eligible)
+        {
+            var result = _sourceFileService.Recycle(
+                new SourceFileCandidate(source.OriginalPath, IsEligible: true));
+            if (result.WasRecycled)
+            {
+                recycled++;
+            }
+            else
+            {
+                failed++;
+                failureMessages.Add($"{Path.GetFileName(source.OriginalPath)}：{result.Message}");
+            }
+        }
+
+        var retained = manifest.Assets
+            .Select(static asset => asset.SourceFileId)
+            .Distinct()
+            .Count() - eligible.Count;
+        _viewModel.StatusMessage =
+            $"源文件处理完成：{recycled} 个进入回收站，{failed} 个失败，{retained} 个因部分打印而保留";
+
+        if (failureMessages.Count > 0)
+        {
+            ShowError(
+                $"已成功移入回收站：{recycled} 个\n保留/失败：{failed} 个\n\n" +
+                string.Join("\n", failureMessages.Take(8)),
+                "源文件处理结果");
+        }
+    }
+
+    private async void RecognizeAndGenerate_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiOperationAsync(
+            async token =>
+            {
+                await RunOcrAsync(token);
+                await GenerateAiAsync(token);
+            },
+            "识别或生成失败");
+    }
+
+    private async void RunOcrOnly_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiOperationAsync(RunOcrAsync, "OCR 识别失败");
+    }
+
+    private async void GenerateFromOcr_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiOperationAsync(GenerateAiAsync, "AI 生成失败");
+    }
+
+    private void CancelRecognition_Click(object sender, RoutedEventArgs e) =>
+        _operationCancellation?.Cancel();
+
+    private async void SaveDefaultPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        var prompt = _viewModel.Prompt.Trim();
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            ShowError("提示词不能为空。", "无法保存默认提示词");
+            return;
+        }
+
+        await RunUiOperationAsync(
+            async token =>
+            {
+                var latest = await _settingsStore.LoadAsync(token);
+                EnsureDefaultProfiles(latest);
+                var profile = GetDefaultAiProfile(latest)
+                    ?? throw new InvalidOperationException(
+                        "请先在“连接设置”中选择默认 AI 连接。");
+                var index = latest.AiProviders.FindIndex(candidate =>
+                    string.Equals(candidate.Id, profile.Id, StringComparison.Ordinal));
+                latest.AiProviders[index] = profile with { DefaultPrompt = prompt };
+                await _settingsStore.SaveAsync(latest, token);
+                _settings = latest;
+                _viewModel.StatusMessage =
+                    $"已保存为“{profile.DisplayName}”的新工程默认提示词";
+            },
+            "保存默认提示词失败");
+    }
+
+    private async Task RunOcrAsync(CancellationToken cancellationToken)
+    {
+        var profile = GetDefaultOcrProfile(_settings)
+            ?? throw new InvalidOperationException(
+                "请先在“连接设置”中选择默认 OCR 引擎。");
+
+        if (!TryResolveSelectedPages(out var pageNumbers, out var rangeError))
+        {
+            throw new InvalidOperationException(rangeError);
+        }
+
+        var recognizer = await CreateRecognizerAsync(profile, cancellationToken);
+        var manifest = _viewModel.CreateManifest();
+        var segments = new List<OcrSegmentResult>();
+        var slots = manifest.Pages
+            .Where(page => pageNumbers.Contains(page.Number))
+            .OrderBy(static page => page.Number)
+            .SelectMany(page => page.Slots
+                .Where(static slot => slot.AssetId.HasValue)
+                .OrderBy(static slot => slot.Index)
+                .Select(slot => (Page: page, Slot: slot)))
+            .ToArray();
+        if (slots.Length == 0)
+        {
+            throw new InvalidOperationException("当前打印范围内没有可识别的槽位。");
+        }
+
+        var completed = 0;
+        foreach (var item in slots)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            completed++;
+            _viewModel.StatusMessage =
+                $"正在 OCR：第 {item.Page.Number} 页槽位 {item.Slot.Index + 1}（{completed}/{slots.Length}）";
+
+            var assetId = item.Slot.AssetId!.Value;
+            var cacheKey = BuildOcrCacheKey(profile, item.Slot, manifest.DefaultFitMode);
+            var assetViewModel = _viewModel.Assets.FirstOrDefault(asset => asset.Id == assetId)
+                ?? throw new InvalidOperationException($"找不到槽位 {item.Slot.Index + 1} 的素材。");
+            if (assetViewModel.TryGetCachedOcr(cacheKey, out var cachedText))
+            {
+                segments.Add(new OcrSegmentResult(
+                    item.Page.Number,
+                    item.Slot.Index + 1,
+                    cachedText));
+                continue;
+            }
+
+            var workingAsset = _viewModel.FindWorkingAsset(assetId)
+                ?? throw new InvalidOperationException($"找不到槽位 {item.Slot.Index + 1} 的缓存素材。");
+            var bitmap = await LoadWorkingAssetBitmapAsync(
+                workingAsset,
+                2200,
+                cancellationToken);
+            var png = _pageRenderer.RenderSlotPng(
+                manifest.PageSetup,
+                item.Page,
+                item.Slot.Index,
+                manifest.DefaultFitMode,
+                new Dictionary<Guid, BitmapSource> { [assetId] = bitmap },
+                outputDpi: 220);
+            var segment = await recognizer.RecognizeAsync(
+                new OcrInput(
+                    item.Page.Number,
+                    item.Slot.Index + 1,
+                    png,
+                    workingAsset.DisplayName),
+                cancellationToken);
+            segments.Add(segment);
+            assetViewModel.CacheOcr(cacheKey, segment.Text);
+            assetViewModel.OcrText = segment.Text;
+        }
+
+        _viewModel.OcrText = string.Join(
+            $"{Environment.NewLine}{Environment.NewLine}",
+            segments
+                .OrderBy(static segment => segment.PageNumber)
+                .ThenBy(static segment => segment.SlotNumber)
+                .Select(segment =>
+                    $"【第 {segment.PageNumber} 页 · 槽位 {segment.SlotNumber}】{Environment.NewLine}" +
+                    segment.Text.Trim()));
+        var requestIds = segments
+            .Select(static segment => segment.RequestId)
+            .Where(static requestId => !string.IsNullOrWhiteSpace(requestId))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        _viewModel.StatusMessage = requestIds.Length == 0
+            ? $"OCR 完成：{segments.Count} 个槽位"
+            : $"OCR 完成：{segments.Count} 个槽位 · RequestId {string.Join(", ", requestIds.Take(3))}";
+    }
+
+    private async Task<IOcrRecognizer> CreateRecognizerAsync(
+        OcrProviderProfile profile,
+        CancellationToken cancellationToken)
+    {
+        if (profile.Kind == OcrProviderKind.WindowsLocal)
+        {
+            return new WindowsOcrRecognizer(profile);
+        }
+
+        if (string.IsNullOrWhiteSpace(profile.CredentialName))
+        {
+            throw new InvalidOperationException("腾讯 OCR 配置没有凭据引用名称。");
+        }
+
+        var credentials = await _settingsStore.GetTencentCredentialsAsync(
+            profile.CredentialName,
+            cancellationToken);
+        return credentials is null
+            ? throw new InvalidOperationException("腾讯 OCR 尚未配置 SecretId / SecretKey。请先打开“连接设置”。")
+            : new TencentOcrRecognizer(_httpClient, profile, credentials);
+    }
+
+    private static string BuildOcrCacheKey(
+        OcrProviderProfile profile,
+        PageSlot slot,
+        FitMode defaultFitMode)
+    {
+        var fit = slot.FitModeOverride ?? defaultFitMode;
+        return string.Join(
+            "|",
+            profile.Id,
+            profile.Kind,
+            profile.CredentialName,
+            profile.Region,
+            profile.LanguageTag,
+            slot.AssetId,
+            slot.RotationDegrees,
+            fit,
+            slot.Bounds.Width.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
+            slot.Bounds.Height.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private async Task GenerateAiAsync(CancellationToken cancellationToken)
+    {
+        var profile = GetDefaultAiProfile(_settings)
+            ?? throw new InvalidOperationException(
+                "请先在“连接设置”中选择默认 AI 连接。");
+
+        if (string.IsNullOrWhiteSpace(_viewModel.OcrText))
+        {
+            throw new InvalidOperationException("OCR 文本为空。请先识别，或在文本框内粘贴/输入内容。");
+        }
+
+        var apiKey = await _settingsStore.GetApiKeyAsync(
+            profile.CredentialName,
+            cancellationToken) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(apiKey) &&
+            ProviderProfiles.RequiresApiKey(profile))
+        {
+            throw new InvalidOperationException(
+                $"{profile.DisplayName} 尚未配置 API Key。OCR 文本未发送；请先打开“连接设置”。");
+        }
+
+        var systemPrompt = string.IsNullOrWhiteSpace(_viewModel.Prompt)
+            ? null
+            : _viewModel.Prompt;
+        _viewModel.StatusMessage = $"正在请求 {profile.DisplayName}…";
+        var result = await new AiClient(_httpClient).SendPromptAsync(
+            profile,
+            apiKey,
+            new AiPrompt(
+                _viewModel.OcrText,
+                systemPrompt,
+                profile.MaxOutputTokens,
+                profile.Temperature),
+            cancellationToken);
+        _viewModel.AiOutput = result.Text;
+        _viewModel.StatusMessage = result.Tokens is null
+            ? $"AI 完成 · HTTP {(int)result.StatusCode} · {result.Latency.TotalSeconds:0.0}s"
+            : $"AI 完成 · HTTP {(int)result.StatusCode} · {result.Latency.TotalSeconds:0.0}s · " +
+              $"Token {result.Tokens.TotalTokens}";
+    }
+
+    private void CopyAiOutput_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_viewModel.AiOutput))
+        {
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(_viewModel.AiOutput);
+            _viewModel.StatusMessage = "已复制 AI 回复";
+        }
+        catch (Exception exception) when (
+            exception is System.Runtime.InteropServices.COMException
+            or InvalidOperationException)
+        {
+            ShowError(exception.Message, "复制失败");
+        }
+    }
+
+    private bool TryResolveSelectedPages(
+        out IReadOnlyCollection<int> pageNumbers,
+        out string error)
+    {
+        pageNumbers = Array.Empty<int>();
+        error = string.Empty;
+        var pageCount = _viewModel.Pages.Count;
+        if (pageCount == 0)
+        {
+            error = "工程中没有页面。";
+            return false;
+        }
+
+        var mode = (PrintRangeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "All";
+        if (mode == "All")
+        {
+            pageNumbers = Enumerable.Range(1, pageCount).ToArray();
+            return true;
+        }
+
+        if (mode == "Current")
+        {
+            pageNumbers = new[] { _viewModel.CurrentPageNumber };
+            return true;
+        }
+
+        var pages = new SortedSet<int>();
+        var parts = CustomPageRangeText.Text
+            .Replace('，', ',')
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var part in parts)
+        {
+            var range = part
+                .Replace('—', '-')
+                .Replace('–', '-')
+                .Split('-', StringSplitOptions.TrimEntries);
+            if (range.Length == 1 &&
+                int.TryParse(range[0], out var single) &&
+                single >= 1 &&
+                single <= pageCount)
+            {
+                pages.Add(single);
+                continue;
+            }
+
+            if (range.Length == 2 &&
+                int.TryParse(range[0], out var from) &&
+                int.TryParse(range[1], out var to) &&
+                from >= 1 &&
+                to >= from &&
+                to <= pageCount)
+            {
+                foreach (var page in Enumerable.Range(from, (to - from) + 1))
+                {
+                    pages.Add(page);
+                }
+
+                continue;
+            }
+
+            error = $"“{part}”不是有效页码。请输入 1-{pageCount} 范围内的页码，例如 1-3,5。";
+            return false;
+        }
+
+        if (pages.Count == 0)
+        {
+            error = "请至少输入一个页码。";
+            return false;
+        }
+
+        pageNumbers = pages.ToArray();
+        return true;
+    }
+
+    private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _isBusy)
+        {
+            _operationCancellation?.Cancel();
+            e.Handled = true;
+            return;
+        }
+
+        var isTextEditor = Keyboard.FocusedElement is TextBoxBase;
+        if (e.Key == Key.Delete && !isTextEditor)
+        {
+            _viewModel.ClearSelectedSlot();
+            e.Handled = true;
+            return;
+        }
+
+        if (Keyboard.Modifiers != ModifierKeys.Control)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.V when !isTextEditor:
+                await PasteClipboardAsync(
+                    replaceSelectedSlot: _viewModel.SelectedSlotIndex >= 0);
+                e.Handled = true;
+                break;
+            case Key.S:
+                await SaveProjectWithDialogAsync();
+                e.Handled = true;
+                break;
+            case Key.O:
+                OpenProject_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                break;
+            case Key.N:
+                NewProject_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                break;
+            case Key.P:
+                Print_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                break;
+            case Key.Z when !isTextEditor:
+                _viewModel.Undo();
+                e.Handled = true;
+                break;
+            case Key.Y when !isTextEditor:
+                _viewModel.Redo();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private async Task PasteClipboardAsync(bool replaceSelectedSlot = false)
+    {
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList().Cast<string>().ToArray();
+                await ImportPathsAsync(files, replaceSelectedSlot);
+                return;
+            }
+
+            if (!Clipboard.ContainsImage())
+            {
+                _viewModel.StatusMessage = "剪贴板中没有图片或支持的文件";
+                return;
+            }
+
+            var image = Clipboard.GetImage();
+            if (image is null)
+            {
+                return;
+            }
+
+            var temporaryDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "PaperCraft",
+                "Clipboard");
+            Directory.CreateDirectory(temporaryDirectory);
+            var temporaryPath = Path.Combine(
+                temporaryDirectory,
+                $"clipboard-{Guid.NewGuid():N}.png");
+            try
+            {
+                await File.WriteAllBytesAsync(
+                    temporaryPath,
+                    ImageLoader.EncodePng(image));
+                await ImportPathsAsync([temporaryPath], replaceSelectedSlot);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                {
+                    File.Delete(temporaryPath);
+                }
+            }
+        }
+        catch (Exception exception) when (
+            exception is System.Runtime.InteropServices.COMException
+            or IOException
+            or UnauthorizedAccessException
+            or InvalidOperationException)
+        {
+            ShowError(exception.Message, "粘贴失败");
+        }
+    }
+
+    private async Task<bool> ConfirmDiscardOrSaveAsync()
+    {
+        if (!_viewModel.IsDirty)
+        {
+            return true;
+        }
+
+        var result = MessageBox.Show(
+            this,
+            "当前工程有尚未保存的改动。\n\n是否先保存？",
+            "纸匠 PaperCraft",
+            MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Warning);
+        return result switch
+        {
+            MessageBoxResult.Yes => await SaveProjectWithDialogAsync(),
+            MessageBoxResult.No => true,
+            _ => false,
+        };
+    }
+
+    private async void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose)
+        {
+            _recoveryTimer.Stop();
+            DeleteRecoveryFile();
+            _operationCancellation?.Cancel();
+            _httpClient.Dispose();
+            _viewModel.Dispose();
+            return;
+        }
+
+        e.Cancel = true;
+        if (_isClosing)
+        {
+            return;
+        }
+
+        _isClosing = true;
+        if (_isBusy)
+        {
+            _operationCancellation?.Cancel();
+            _viewModel.StatusMessage = "正在取消当前操作，请稍候…";
+            _isClosing = false;
+            return;
+        }
+
+        _recoveryTimer.Stop();
+        while (_isSavingRecovery)
+        {
+            _viewModel.StatusMessage = "正在完成恢复副本写入，请稍候…";
+            await Task.Delay(50);
+        }
+
+        if (await ConfirmDiscardOrSaveAsync())
+        {
+            await PersistUiPreferencesAsync();
+            _allowClose = true;
+            Close();
+        }
+        else
+        {
+            _isClosing = false;
+            _recoveryTimer.Start();
+        }
+    }
+
+    private async Task PersistUiPreferencesAsync()
+    {
+        try
+        {
+            var latest = await _settingsStore.LoadAsync();
+            latest.LastPrinterName =
+                (PrinterCombo.SelectedItem as PrinterQueueInfo)?.Name
+                ?? latest.LastPrinterName;
+            latest.LastGridRows = _viewModel.Rows;
+            latest.LastGridColumns = _viewModel.Columns;
+            await _settingsStore.SaveAsync(latest);
+            _settings = latest;
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            ShowError(
+                $"未能保存上次打印机和槽位数量：{DiagnosticRedactor.Redact(exception.Message)}",
+                "偏好保存失败");
+        }
+    }
+
+    private async Task<bool> RunUiOperationAsync(
+        Func<CancellationToken, Task> operation,
+        string errorTitle)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        if (_isBusy)
+        {
+            _viewModel.StatusMessage = "已有操作正在执行";
+            return false;
+        }
+
+        _isBusy = true;
+        _operationCancellation = new CancellationTokenSource();
+        SetBusyState(true);
+        try
+        {
+            await operation(_operationCancellation.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (_operationCancellation.IsCancellationRequested)
+        {
+            _viewModel.StatusMessage = "操作已取消";
+            return false;
+        }
+        catch (Exception exception)
+        {
+            var message = DiagnosticRedactor.Redact(exception.Message);
+            _viewModel.StatusMessage = $"{errorTitle}：{message}";
+            ShowError(message, errorTitle);
+            return false;
+        }
+        finally
+        {
+            _operationCancellation.Dispose();
+            _operationCancellation = null;
+            _isBusy = false;
+            SetBusyState(false);
+        }
+    }
+
+    private void SetBusyState(bool busy)
+    {
+        BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        RecognizeButton.IsEnabled = !busy;
+        SaveDefaultPromptButton.IsEnabled = !busy;
+        PrintButton.IsEnabled = !busy && PrinterCombo.SelectedItem is not null;
+    }
+
+    private static string CreatePrintCacheDirectory()
+    {
+        var root = Path.GetFullPath(Path.Combine(
+            Path.GetTempPath(),
+            "PaperCraft",
+            "PrintJobs"));
+        var path = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static void CleanupStalePrintCaches()
+    {
+        var root = Path.GetFullPath(Path.Combine(
+            Path.GetTempPath(),
+            "PaperCraft",
+            "PrintJobs"));
+        if (!Directory.Exists(root))
+        {
+            return;
+        }
+
+        var cutoff = DateTime.UtcNow.AddHours(-24);
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            var candidate = Path.GetFullPath(directory);
+            var parent = Path.GetDirectoryName(candidate);
+            var leaf = Path.GetFileName(candidate);
+            if (!string.Equals(parent, root, StringComparison.OrdinalIgnoreCase) ||
+                !Guid.TryParseExact(leaf, "N", out _) ||
+                Directory.GetLastWriteTimeUtc(candidate) >= cutoff)
+            {
+                continue;
+            }
+
+            try
+            {
+                Directory.Delete(candidate, recursive: true);
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                // A live job or security scanner may still hold the directory.
+                // The next startup will retry after the age threshold.
+            }
+        }
+    }
+
+    private static void DeletePrintCacheDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        var root = Path.GetFullPath(Path.Combine(
+            Path.GetTempPath(),
+            "PaperCraft",
+            "PrintJobs"));
+        var candidate = Path.GetFullPath(path);
+        var parent = Path.GetDirectoryName(candidate);
+        var leaf = Path.GetFileName(candidate);
+        if (!string.Equals(parent, root, StringComparison.OrdinalIgnoreCase) ||
+            !Guid.TryParseExact(leaf, "N", out _))
+        {
+            throw new InvalidOperationException(
+                "拒绝清理不属于纸匠打印临时目录的路径。");
+        }
+
+        Directory.Delete(candidate, recursive: true);
+    }
+
+    private static string SanitizeFileName(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars().ToHashSet();
+        var sanitized = new string(value
+            .Select(character => invalid.Contains(character) ? '_' : character)
+            .ToArray())
+            .Trim();
+        return string.IsNullOrWhiteSpace(sanitized) ? "未命名工程" : sanitized;
+    }
+
+    private void ShowError(string message, string title) =>
+        MessageBox.Show(
+            this,
+            message,
+            title,
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
+
+    private void ShowInformation(string message, string title) =>
+        MessageBox.Show(
+            this,
+            message,
+            title,
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+}
