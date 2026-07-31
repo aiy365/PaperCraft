@@ -236,7 +236,16 @@ public partial class MainWindow : Window
         if (sender is FrameworkElement { Tag: string value } &&
             Enum.TryParse<PaperKind>(value, out var paperKind))
         {
-            _viewModel.PaperKind = paperKind;
+            if (paperKind == PaperKind.Custom)
+            {
+                _viewModel.SelectCustomPaper(
+                    _settings.CustomPaperWidthMm,
+                    _settings.CustomPaperHeightMm);
+            }
+            else
+            {
+                _viewModel.PaperKind = paperKind;
+            }
         }
     }
 
@@ -290,7 +299,9 @@ public partial class MainWindow : Window
             _viewModel.NewProject(
                 currentRows,
                 currentColumns,
-                GetDefaultAiProfile(_settings)?.DefaultPrompt);
+                GetDefaultAiProfile(_settings)?.DefaultPrompt,
+                _settings.CustomPaperWidthMm,
+                _settings.CustomPaperHeightMm);
         }
     }
 
@@ -381,7 +392,9 @@ public partial class MainWindow : Window
             _viewModel.ApplyStartupPreferences(
                 _settings.LastGridRows,
                 _settings.LastGridColumns,
-                GetDefaultAiProfile(_settings)?.DefaultPrompt);
+                GetDefaultAiProfile(_settings)?.DefaultPrompt,
+                _settings.CustomPaperWidthMm,
+                _settings.CustomPaperHeightMm);
             _startupPreferencesApplied = true;
         }
     }
@@ -458,6 +471,20 @@ public partial class MainWindow : Window
     private static bool EnsureDefaultProfiles(ApplicationSettings settings)
     {
         var changed = false;
+        if (!double.IsFinite(settings.CustomPaperWidthMm) ||
+            settings.CustomPaperWidthMm is < 20 or > 2000)
+        {
+            settings.CustomPaperWidthMm = 210;
+            changed = true;
+        }
+
+        if (!double.IsFinite(settings.CustomPaperHeightMm) ||
+            settings.CustomPaperHeightMm is < 20 or > 2000)
+        {
+            settings.CustomPaperHeightMm = 297;
+            changed = true;
+        }
+
         if (settings.OcrProviders.Count == 0)
         {
             settings.OcrProviders.Add(ProviderProfiles.TencentGeneralInvoiceOcr("tencent-default"));

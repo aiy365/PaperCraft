@@ -3,10 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="PaperCraft 设置"
         Icon="../Assets/papercraft.ico"
-        Width="1120"
-        Height="790"
+        Width="1080"
+        Height="740"
         MinWidth="920"
-        MinHeight="680"
+        MinHeight="640"
         WindowStartupLocation="CenterOwner"
         Loaded="SettingsWindow_OnLoaded"
         Closed="SettingsWindow_OnClosed">
@@ -16,22 +16,23 @@
         <SolidColorBrush x:Key="SettingsAccentBrush" Color="#2563EB" />
         <SolidColorBrush x:Key="SettingsBorderBrush" Color="#D9E1EC" />
         <SolidColorBrush x:Key="SettingsPanelBrush" Color="#F8FAFC" />
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
         <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Foreground" Value="{StaticResource SettingsInkBrush}" />
-            <Setter Property="Margin" Value="0,0,12,10" />
+            <Setter Property="Margin" Value="0,0,12,6" />
         </Style>
         <Style x:Key="FieldEditorStyle" TargetType="Control">
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="Margin" Value="0,0,0,10" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Margin" Value="0,0,0,6" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="15" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource SettingsInkBrush}" />
-            <Setter Property="Margin" Value="0,6,0,12" />
+            <Setter Property="Margin" Value="0,0,0,8" />
         </Style>
         <Style x:Key="SubtleButtonStyle" TargetType="Button">
             <Setter Property="MinHeight" Value="32" />
@@ -55,32 +56,89 @@
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0"
-                Padding="22,18"
+                Padding="20,13"
                 Background="{StaticResource SettingsPanelBrush}"
                 BorderBrush="{StaticResource SettingsBorderBrush}"
                 BorderThickness="0,0,0,1">
             <StackPanel>
-                <TextBlock FontSize="22"
+                <TextBlock FontSize="20"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource SettingsInkBrush}"
-                           Text="AI 与 OCR 设置" />
-                <TextBlock Margin="0,5,0,0"
+                           Text="设置" />
+                <TextBlock Margin="0,3,0,0"
                            Foreground="{StaticResource SettingsMutedBrush}"
-                           Text="配置会保存在本机；Key 与腾讯云凭据使用当前 Windows 用户的数据保护加密。" />
+                           Text="自定义纸张与连接配置保存在本机；Key 与腾讯云凭据使用当前 Windows 用户的数据保护加密。" />
             </StackPanel>
         </Border>
 
-        <TabControl Grid.Row="1" Margin="18">
-            <TabItem Header="AI 配置">
+        <TabControl Grid.Row="1" Margin="14">
+            <TabItem Header="纸张">
                 <Grid Margin="12">
+                    <Border MaxWidth="660"
+                            Padding="22"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Background="{StaticResource SettingsPanelBrush}"
+                            BorderBrush="{StaticResource SettingsBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SectionTitleStyle}"
+                                       Text="自定义纸张" />
+                            <TextBlock Margin="0,0,0,16"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       Text="首页选择“自定义”时使用这里保存的尺寸。宽、高均按纸张纵向尺寸填写，横向时会自动交换。" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="92" />
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="52" />
+                                    <ColumnDefinition Width="92" />
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center"
+                                           Text="宽度" />
+                                <TextBox x:Name="CustomPaperWidthBox"
+                                         Grid.Column="1"
+                                         Text="210" />
+                                <TextBlock Grid.Column="2"
+                                           Margin="8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource SettingsMutedBrush}"
+                                           Text="mm" />
+                                <TextBlock Grid.Column="3"
+                                           VerticalAlignment="Center"
+                                           Text="高度" />
+                                <TextBox x:Name="CustomPaperHeightBox"
+                                         Grid.Column="4"
+                                         Text="297" />
+                                <TextBlock Grid.Column="5"
+                                           Margin="8,0,0,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource SettingsMutedBrush}"
+                                           Text="mm" />
+                            </Grid>
+                            <TextBlock Margin="0,14,0,0"
+                                       FontSize="12"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="允许范围：20–2000 mm。点击窗口底部“保存”后生效。" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="AI 配置">
+                <Grid Margin="10">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="270" />
-                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="250" />
+                        <ColumnDefinition Width="12" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0"
-                            Padding="12"
+                            Padding="10"
                             Background="{StaticResource SettingsPanelBrush}"
                             BorderBrush="{StaticResource SettingsBorderBrush}"
                             BorderThickness="1"
@@ -96,15 +154,41 @@
                                        Text="AI Provider" />
                             <ListBox x:Name="AiProfilesList"
                                      Grid.Row="1"
-                                     MinHeight="220"
+                                     MinHeight="180"
                                      BorderThickness="0"
                                      Background="Transparent"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      SelectionChanged="AiProfilesList_OnSelectionChanged">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Margin="6,7"
-                                                   Text="{Binding ListLabel}"
-                                                   TextTrimming="CharacterEllipsis" />
+                                        <Grid Margin="6,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock VerticalAlignment="Center"
+                                                       Text="{Binding DisplayName}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <Border Grid.Column="1"
+                                                    Margin="8,0,0,0"
+                                                    Padding="7,2"
+                                                    VerticalAlignment="Center"
+                                                    Background="#DBEAFE"
+                                                    BorderBrush="#93C5FD"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    Visibility="{Binding IsDefault, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#1D4ED8"
+                                                           Text="已选择" />
+                                            </Border>
+                                        </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
@@ -116,7 +200,7 @@
                                         Content="删除"
                                         Click="DeleteAiProfile_OnClick" />
                                 <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="设为默认"
+                                        Content="设为活动"
                                         Click="SetDefaultAiProfile_OnClick" />
                             </WrapPanel>
                         </Grid>
@@ -124,13 +208,14 @@
 
                     <Border x:Name="AiEditorPanel"
                             Grid.Column="2"
-                            Padding="18"
+                            Padding="14"
                             BorderBrush="{StaticResource SettingsBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             DataContext="{Binding SelectedItem, ElementName=AiProfilesList}">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <Grid Margin="0,0,12,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="138" />
                                     <ColumnDefinition Width="*" />
@@ -231,8 +316,8 @@
                                            Text="默认提示词" />
                                 <TextBox Grid.Row="9"
                                          Grid.Column="1"
-                                         MinHeight="110"
-                                         Margin="0,0,0,10"
+                                         MinHeight="82"
+                                         Margin="0,0,0,6"
                                          Padding="8"
                                          AcceptsReturn="True"
                                          TextWrapping="Wrap"
@@ -242,7 +327,7 @@
 
                                 <TextBlock Grid.Row="10"
                                            Grid.ColumnSpan="2"
-                                           Margin="0,8,0,0"
+                                           Margin="0,4,0,0"
                                            Foreground="{StaticResource SettingsMutedBrush}"
                                            TextWrapping="Wrap"
                                            Text="AI 连接测试最多输出 16 Token；链路测试最多发送 OCR 的前 2000 个字符并输出 64 Token。只有点击测试按钮后才会请求服务。" />
@@ -253,15 +338,15 @@
             </TabItem>
 
             <TabItem Header="OCR 配置">
-                <Grid Margin="12">
+                <Grid Margin="10">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="270" />
-                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="250" />
+                        <ColumnDefinition Width="12" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0"
-                            Padding="12"
+                            Padding="10"
                             Background="{StaticResource SettingsPanelBrush}"
                             BorderBrush="{StaticResource SettingsBorderBrush}"
                             BorderThickness="1"
@@ -277,15 +362,41 @@
                                        Text="OCR Provider" />
                             <ListBox x:Name="OcrProfilesList"
                                      Grid.Row="1"
-                                     MinHeight="220"
+                                     MinHeight="180"
                                      BorderThickness="0"
                                      Background="Transparent"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      SelectionChanged="OcrProfilesList_OnSelectionChanged">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Margin="6,7"
-                                                   Text="{Binding ListLabel}"
-                                                   TextTrimming="CharacterEllipsis" />
+                                        <Grid Margin="6,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock VerticalAlignment="Center"
+                                                       Text="{Binding DisplayName}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <Border Grid.Column="1"
+                                                    Margin="8,0,0,0"
+                                                    Padding="7,2"
+                                                    VerticalAlignment="Center"
+                                                    Background="#DBEAFE"
+                                                    BorderBrush="#93C5FD"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    Visibility="{Binding IsDefault, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#1D4ED8"
+                                                           Text="已选择" />
+                                            </Border>
+                                        </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
@@ -297,7 +408,7 @@
                                         Content="删除"
                                         Click="DeleteOcrProfile_OnClick" />
                                 <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="设为默认"
+                                        Content="设为活动"
                                         Click="SetDefaultOcrProfile_OnClick" />
                             </WrapPanel>
                         </Grid>
@@ -305,13 +416,14 @@
 
                     <Border x:Name="OcrEditorPanel"
                             Grid.Column="2"
-                            Padding="18"
+                            Padding="14"
                             BorderBrush="{StaticResource SettingsBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             DataContext="{Binding SelectedItem, ElementName=OcrProfilesList}">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <Grid Margin="0,0,12,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="138" />
                                     <ColumnDefinition Width="*" />

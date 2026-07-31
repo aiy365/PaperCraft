@@ -20,6 +20,10 @@ public sealed class ApplicationSettings
     public int LastGridRows { get; set; } = 2;
 
     public int LastGridColumns { get; set; } = 3;
+
+    public double CustomPaperWidthMm { get; set; } = 210;
+
+    public double CustomPaperHeightMm { get; set; } = 297;
 }
 
 public sealed class LocalSettingsStore

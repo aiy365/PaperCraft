@@ -35,6 +35,8 @@ public sealed class SettingsSecurityTests
             LastPrinterName = "Brother DCP-L2550DW",
             LastGridRows = 4,
             LastGridColumns = 5,
+            CustomPaperWidthMm = 180,
+            CustomPaperHeightMm = 260,
         };
         await store.SaveAsync(settings);
         await store.SetApiKeyAsync("minimax", "test-plain-api-key");
@@ -60,6 +62,8 @@ public sealed class SettingsSecurityTests
         Assert.Equal("Brother DCP-L2550DW", loadedSettings.LastPrinterName);
         Assert.Equal(4, loadedSettings.LastGridRows);
         Assert.Equal(5, loadedSettings.LastGridColumns);
+        Assert.Equal(180, loadedSettings.CustomPaperWidthMm);
+        Assert.Equal(260, loadedSettings.CustomPaperHeightMm);
         Assert.Equal("test-plain-api-key", apiKey);
         Assert.NotNull(tencent);
         Assert.Equal("test-plain-secret-id", tencent.SecretId);

@@ -55,7 +55,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private AssetItemViewModel? _selectedAsset;
     private PaperPreviewModel? _preview;
     private PaperKind _paperKind = PaperKind.A4;
-    private PageOrientation _orientation = PageOrientation.Portrait;
+    private PageOrientation _orientation = PageOrientation.Landscape;
     private double _customWidth = 210;
     private double _customHeight = 297;
     private int _rows = 2;
@@ -158,12 +158,20 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _paperKind, value))
             {
                 ApplyLayoutChange();
-                OnPropertyChanged(nameof(IsCustomPaper));
+                NotifyPaperSelection();
             }
         }
     }
 
+    public bool IsA4Paper => PaperKind == PaperKind.A4;
+
+    public bool IsA5Paper => PaperKind == PaperKind.A5;
+
     public bool IsCustomPaper => PaperKind == PaperKind.Custom;
+
+    public bool IsPortrait => Orientation == PageOrientation.Portrait;
+
+    public bool IsLandscape => Orientation == PageOrientation.Landscape;
 
     public PageOrientation Orientation
     {
@@ -185,8 +193,41 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _orientation, value))
             {
                 ApplyLayoutChange();
+                OnPropertyChanged(nameof(IsPortrait));
+                OnPropertyChanged(nameof(IsLandscape));
             }
         }
+    }
+
+    public void SelectCustomPaper(double width, double height)
+    {
+        var normalizedWidth = Math.Max(20, width);
+        var normalizedHeight = Math.Max(20, height);
+        if (_paperKind == PaperKind.Custom &&
+            _customWidth.Equals(normalizedWidth) &&
+            _customHeight.Equals(normalizedHeight))
+        {
+            return;
+        }
+
+        if (!TryValidateLayoutChange(
+                out var error,
+                paperKind: PaperKind.Custom,
+                customWidth: normalizedWidth,
+                customHeight: normalizedHeight))
+        {
+            RejectLayoutChange(nameof(PaperKind), error);
+            return;
+        }
+
+        PushUndo();
+        _paperKind = PaperKind.Custom;
+        _customWidth = normalizedWidth;
+        _customHeight = normalizedHeight;
+        NotifyPaperSelection();
+        OnPropertyChanged(nameof(CustomWidth));
+        OnPropertyChanged(nameof(CustomHeight));
+        ApplyLayoutChange();
     }
 
     public double CustomWidth
@@ -906,30 +947,49 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public void ApplyStartupPreferences(
         int rows,
         int columns,
-        string? defaultPrompt = null)
+        string? defaultPrompt = null,
+        double customPaperWidth = 210,
+        double customPaperHeight = 297)
     {
         var normalizedRows = Math.Clamp(rows, 1, 20);
         var normalizedColumns = Math.Clamp(columns, 1, 20);
+        var normalizedCustomWidth = Math.Max(20, customPaperWidth);
+        var normalizedCustomHeight = Math.Max(20, customPaperHeight);
         if (!TryValidateLayoutChange(
                 out _,
                 rows: normalizedRows,
-                columns: normalizedColumns))
+                columns: normalizedColumns,
+                customWidth: normalizedCustomWidth,
+                customHeight: normalizedCustomHeight))
         {
             normalizedRows = 2;
             normalizedColumns = 3;
+            normalizedCustomWidth = 210;
+            normalizedCustomHeight = 297;
         }
 
         var gridChanged = _rows != normalizedRows || _columns != normalizedColumns;
+        var customPaperChanged =
+            !_customWidth.Equals(normalizedCustomWidth) ||
+            !_customHeight.Equals(normalizedCustomHeight);
         var normalizedPrompt = NormalizeNewProjectPrompt(defaultPrompt);
         var promptChanged = !string.Equals(_prompt, normalizedPrompt, StringComparison.Ordinal);
         _rows = normalizedRows;
         _columns = normalizedColumns;
+        _customWidth = normalizedCustomWidth;
+        _customHeight = normalizedCustomHeight;
         _prompt = normalizedPrompt;
         if (gridChanged)
         {
             OnPropertyChanged(nameof(Rows));
             OnPropertyChanged(nameof(Columns));
             RebuildPages(compactAssignments: true);
+        }
+
+        if (customPaperChanged)
+        {
+            OnPropertyChanged(nameof(CustomWidth));
+            OnPropertyChanged(nameof(CustomHeight));
         }
 
         if (promptChanged)
@@ -944,16 +1004,18 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public void NewProject(
         int defaultRows = 2,
         int defaultColumns = 3,
-        string? defaultPrompt = null)
+        string? defaultPrompt = null,
+        double customPaperWidth = 210,
+        double customPaperHeight = 297)
     {
         PushUndo();
         Assets.Clear();
         _assignments.Clear();
         _projectName = "未命名工程";
         _paperKind = PaperKind.A4;
-        _orientation = PageOrientation.Portrait;
-        _customWidth = 210;
-        _customHeight = 297;
+        _orientation = PageOrientation.Landscape;
+        _customWidth = Math.Max(20, customPaperWidth);
+        _customHeight = Math.Max(20, customPaperHeight);
         _rows = Math.Clamp(defaultRows, 1, 20);
         _columns = Math.Clamp(defaultColumns, 1, 20);
         _margin = 3;
@@ -1473,8 +1535,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                  {
                      nameof(ProjectName),
                      nameof(PaperKind),
+                     nameof(IsA4Paper),
+                     nameof(IsA5Paper),
                      nameof(IsCustomPaper),
                      nameof(Orientation),
+                     nameof(IsPortrait),
+                     nameof(IsLandscape),
                      nameof(CustomWidth),
                      nameof(CustomHeight),
                      nameof(Rows),
@@ -1489,5 +1555,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(property);
         }
+    }
+
+    private void NotifyPaperSelection()
+    {
+        OnPropertyChanged(nameof(PaperKind));
+        OnPropertyChanged(nameof(IsA4Paper));
+        OnPropertyChanged(nameof(IsA5Paper));
+        OnPropertyChanged(nameof(IsCustomPaper));
     }
 }

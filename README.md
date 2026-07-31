@@ -4,7 +4,7 @@
 
 它把素材导入、等分排版、真实纸张预览、OCR 识别、AI 报销条目整理和打印集中在一条简洁工作流中，适合票据、证件、二维码、标签及日常办公资料。
 
-![纸匠主界面](docs/images/papercraft-main-public.png)
+![纸匠 PaperCraft v0.1.0 主界面](docs/images/papercraft-main-v0.1.0.png)
 
 ## 主要特性
 
@@ -81,6 +81,10 @@ dotnet test PaperCraft.slnx -c Release --no-build --no-restore
 - 双面方式、纸张能力和最终输出取决于打印机驱动。
 - 云端 OCR / AI 费用由使用者配置的服务商账户承担。
 - “已提交 Windows 打印队列”不等于打印机已经物理出纸。
+
+## 鸣谢
+
+纸匠的产品灵感之一来自 [发票闪印 PrintPDF](https://printpdf.github.io/)。在开发纸匠之前，作者长期使用 PrintPDF 处理日常发票打印；它对真实办公痛点的专注和便捷体验，为作者的实际工作带来了许多帮助，也启发了纸匠继续探索更通用的图片 / PDF 排版与打印工作流。在此向 PrintPDF 的开发者致以诚挚感谢。
 
 ## 许可证
 

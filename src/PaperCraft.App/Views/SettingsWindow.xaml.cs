@@ -104,6 +104,10 @@ public partial class SettingsWindow : Window
     private async Task LoadProfilesAsync()
     {
         var settings = await _settingsStore.LoadAsync();
+        CustomPaperWidthBox.Text =
+            settings.CustomPaperWidthMm.ToString("0.##", CultureInfo.CurrentCulture);
+        CustomPaperHeightBox.Text =
+            settings.CustomPaperHeightMm.ToString("0.##", CultureInfo.CurrentCulture);
         var aiDrafts = new List<AiProfileDraft>();
         foreach (var profile in settings.AiProviders)
         {
@@ -480,6 +484,22 @@ public partial class SettingsWindow : Window
             LastGridColumns = _loadedSettings.LastGridColumns,
         };
         error = string.Empty;
+        if (!TryParseDouble(CustomPaperWidthBox.Text, out var customPaperWidth) ||
+            customPaperWidth is < 20 or > 2000)
+        {
+            error = "自定义纸张宽度必须是 20–2000 mm 之间的数字。";
+            return false;
+        }
+
+        if (!TryParseDouble(CustomPaperHeightBox.Text, out var customPaperHeight) ||
+            customPaperHeight is < 20 or > 2000)
+        {
+            error = "自定义纸张高度必须是 20–2000 mm 之间的数字。";
+            return false;
+        }
+
+        settings.CustomPaperWidthMm = customPaperWidth;
+        settings.CustomPaperHeightMm = customPaperHeight;
 
         foreach (var draft in _aiProfiles)
         {
@@ -1047,7 +1067,7 @@ internal abstract class ProviderProfileDraft : INotifyPropertyChanged
     }
 
     public string ListLabel =>
-        $"{(string.IsNullOrWhiteSpace(DisplayName) ? "未命名配置" : DisplayName)}{(IsDefault ? "  ·  默认" : string.Empty)}";
+        $"{(string.IsNullOrWhiteSpace(DisplayName) ? "未命名配置" : DisplayName)}{(IsDefault ? "  ·  已选择" : string.Empty)}";
 
     protected void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));

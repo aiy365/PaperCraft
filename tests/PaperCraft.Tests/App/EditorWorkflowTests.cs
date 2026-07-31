@@ -98,20 +98,51 @@ public sealed class EditorWorkflowTests
         {
             using var editor = new MainWindowViewModel();
 
-            editor.ApplyStartupPreferences(4, 5, "默认报销提示词");
+            editor.ApplyStartupPreferences(4, 5, "默认报销提示词", 180, 260);
 
             Assert.Equal(4, editor.Rows);
             Assert.Equal(5, editor.Columns);
             Assert.Equal("默认报销提示词", editor.Prompt);
+            Assert.Equal(180, editor.CustomWidth);
+            Assert.Equal(260, editor.CustomHeight);
+            Assert.Equal(PageOrientation.Landscape, editor.Orientation);
             Assert.False(editor.IsDirty);
             Assert.False(editor.CanUndo);
 
-            editor.NewProject(3, 2, "新工程提示词");
+            editor.NewProject(3, 2, "新工程提示词", 190, 280);
             Assert.Equal(3, editor.Rows);
             Assert.Equal(2, editor.Columns);
             Assert.Equal("新工程提示词", editor.Prompt);
+            Assert.Equal(PaperKind.A4, editor.PaperKind);
+            Assert.Equal(PageOrientation.Landscape, editor.Orientation);
+            Assert.Equal(190, editor.CustomWidth);
+            Assert.Equal(280, editor.CustomHeight);
             Assert.Equal(FitMode.Contain, editor.DefaultFitMode);
             Assert.False(editor.IsDirty);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public void SelectCustomPaper_AppliesSavedSizeAsOneLayoutChange()
+    {
+        RunOnSta(() =>
+        {
+            using var editor = new MainWindowViewModel();
+
+            editor.SelectCustomPaper(180, 260);
+
+            Assert.Equal(PaperKind.Custom, editor.PaperKind);
+            Assert.Equal(180, editor.CustomWidth);
+            Assert.Equal(260, editor.CustomHeight);
+            Assert.True(editor.IsCustomPaper);
+            Assert.True(editor.IsLandscape);
+            Assert.True(editor.CanUndo);
+
+            editor.Undo();
+            Assert.Equal(PaperKind.A4, editor.PaperKind);
+            Assert.Equal(210, editor.CustomWidth);
+            Assert.Equal(297, editor.CustomHeight);
             return Task.CompletedTask;
         });
     }
