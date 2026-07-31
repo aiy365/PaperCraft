@@ -115,7 +115,11 @@ public sealed record ProjectAsset
 public sealed record ProjectPage
 {
     [JsonConstructor]
-    public ProjectPage(int number, IReadOnlyList<PageSlot> slots)
+    public ProjectPage(
+        int number,
+        IReadOnlyList<PageSlot> slots,
+        IReadOnlyList<double>? rowWeights = null,
+        IReadOnlyList<double>? columnWeights = null)
     {
         if (number <= 0)
         {
@@ -125,16 +129,43 @@ public sealed record ProjectPage
         ArgumentNullException.ThrowIfNull(slots);
         Number = number;
         Slots = slots.ToArray();
+        RowWeights = ValidateWeights(rowWeights, nameof(rowWeights));
+        ColumnWeights = ValidateWeights(columnWeights, nameof(columnWeights));
     }
 
     public int Number { get; }
 
     public IReadOnlyList<PageSlot> Slots { get; }
+
+    public IReadOnlyList<double>? RowWeights { get; }
+
+    public IReadOnlyList<double>? ColumnWeights { get; }
+
+    private static IReadOnlyList<double>? ValidateWeights(
+        IReadOnlyList<double>? weights,
+        string parameterName)
+    {
+        if (weights is null)
+        {
+            return null;
+        }
+
+        var values = weights.ToArray();
+        if (values.Length == 0 ||
+            values.Any(static value => !double.IsFinite(value) || value <= 0))
+        {
+            throw new ArgumentOutOfRangeException(
+                parameterName,
+                "Page grid weights must be finite and greater than zero.");
+        }
+
+        return values;
+    }
 }
 
 public sealed record ProjectManifest
 {
-    public const int CurrentFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
 
     [JsonConstructor]
     public ProjectManifest(
@@ -148,7 +179,7 @@ public sealed record ProjectManifest
         string? aiOutput = null,
         string? ocrText = null)
     {
-        if (formatVersion != CurrentFormatVersion)
+        if (formatVersion is < 1 or > CurrentFormatVersion)
         {
             throw new NotSupportedException(
                 $"Project format version {formatVersion} is not supported.");
@@ -273,7 +304,6 @@ public sealed record ProjectManifest
             throw new ArgumentException("The page list cannot contain null values.", nameof(pages));
         }
 
-        var expectedSlots = GridCalculator.CalculateSlots(PageSetup);
         var assetIds = assets.Select(asset => asset.Id).ToHashSet();
         for (var pageIndex = 0; pageIndex < pages.Length; pageIndex++)
         {
@@ -285,6 +315,10 @@ public sealed record ProjectManifest
                     nameof(pages));
             }
 
+            var expectedSlots = GridCalculator.CalculateSlots(
+                PageSetup,
+                page.RowWeights,
+                page.ColumnWeights);
             if (page.Slots.Count != expectedSlots.Count)
             {
                 throw new ArgumentException(

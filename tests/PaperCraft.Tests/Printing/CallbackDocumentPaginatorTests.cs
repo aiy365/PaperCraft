@@ -1,4 +1,5 @@
 using PaperCraft.App.Services.Printing;
+using PaperCraft.Core;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -7,6 +8,29 @@ namespace PaperCraft.Tests.Printing;
 
 public sealed class CallbackDocumentPaginatorTests
 {
+    [Fact]
+    public void SelectContentPages_SkipsBlankPagesWithinRequestedRange()
+    {
+        var assetId = Guid.NewGuid();
+        var emptySlot = new PageSlot(
+            0,
+            0,
+            0,
+            new RectMm(0, 0, 10, 10));
+        var filledSlot = emptySlot.Assign(assetId);
+        var pages = new[]
+        {
+            new ProjectPage(1, [emptySlot]),
+            new ProjectPage(2, [filledSlot]),
+            new ProjectPage(3, [filledSlot]),
+        };
+
+        var selected = PrintPageSelection.SelectContentPages(pages, [1, 2]);
+
+        var page = Assert.Single(selected);
+        Assert.Equal(2, page.Number);
+    }
+
     [Fact]
     public void GetPage_RendersRequestedPageWithDriverLayout()
     {

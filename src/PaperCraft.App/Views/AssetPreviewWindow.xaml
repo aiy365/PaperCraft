@@ -1,0 +1,77 @@
+<Window x:Class="PaperCraft.App.Views.AssetPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="图片预览"
+        Width="980"
+        Height="760"
+        MinWidth="520"
+        MinHeight="420"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+    <Grid Background="{StaticResource CanvasBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Padding="16,12"
+                Background="White"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Right"
+                        Margin="16,0,0,0"
+                        Content="关闭"
+                        IsCancel="True"
+                        Click="Close_Click" />
+                <TextBlock x:Name="ZoomText"
+                           DockPanel.Dock="Right"
+                           VerticalAlignment="Center"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource AccentBrush}"
+                           Text="适应窗口" />
+                <StackPanel>
+                    <TextBlock x:Name="FileNameText"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ImageInfoText"
+                               Margin="0,4,0,0"
+                               FontSize="11"
+                               Foreground="{StaticResource MutedInkBrush}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border Grid.Row="1"
+                Margin="16"
+                Background="#F8FAFC"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+            <Grid x:Name="PreviewViewport"
+                  Margin="12"
+                  Background="#F8FAFC"
+                  ClipToBounds="True"
+                  Focusable="True"
+                  MouseWheel="PreviewViewport_MouseWheel"
+                  MouseLeftButtonDown="PreviewViewport_MouseLeftButtonDown"
+                  MouseLeftButtonUp="PreviewViewport_MouseLeftButtonUp"
+                  MouseMove="PreviewViewport_MouseMove"
+                  LostMouseCapture="PreviewViewport_LostMouseCapture"
+                  SizeChanged="PreviewViewport_SizeChanged">
+                <Image x:Name="PreviewImage"
+                       HorizontalAlignment="Stretch"
+                       VerticalAlignment="Stretch"
+                       IsHitTestVisible="False"
+                       Stretch="Uniform"
+                       SnapsToDevicePixels="True"
+                       RenderOptions.BitmapScalingMode="HighQuality">
+                    <Image.RenderTransform>
+                        <MatrixTransform x:Name="PreviewTransform" />
+                    </Image.RenderTransform>
+                </Image>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

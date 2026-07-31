@@ -76,7 +76,10 @@ public sealed record PrinterCapabilitiesSnapshot(
     double? OrientedPageWidth,
     double? OrientedPageHeight,
     IReadOnlyList<PageOrientation> Orientations,
-    IReadOnlyList<Duplexing> DuplexModes);
+    IReadOnlyList<Duplexing> DuplexModes,
+    IReadOnlyList<PageResolution> PageResolutions,
+    IReadOnlyList<OutputQuality> OutputQualities,
+    IReadOnlyList<OutputColor> OutputColors);
 
 public static class PrinterCapabilitiesMapper
 {
@@ -101,7 +104,10 @@ public static class PrinterCapabilitiesMapper
             capabilities.OrientedPageMediaWidth,
             capabilities.OrientedPageMediaHeight,
             capabilities.PageOrientationCapability,
-            capabilities.DuplexingCapability);
+            capabilities.DuplexingCapability,
+            capabilities.PageResolutionCapability,
+            capabilities.OutputQualityCapability,
+            capabilities.OutputColorCapability);
     }
 
     public static PrinterCapabilitiesSnapshot Map(
@@ -111,7 +117,10 @@ public static class PrinterCapabilitiesMapper
         double? orientedPageWidth,
         double? orientedPageHeight,
         IEnumerable<PageOrientation> orientations,
-        IEnumerable<Duplexing> duplexModes)
+        IEnumerable<Duplexing> duplexModes,
+        IEnumerable<PageResolution>? pageResolutions = null,
+        IEnumerable<OutputQuality>? outputQualities = null,
+        IEnumerable<OutputColor>? outputColors = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
         ArgumentNullException.ThrowIfNull(paperSizes);
@@ -130,6 +139,77 @@ public static class PrinterCapabilitiesMapper
             orientedPageWidth,
             orientedPageHeight,
             orientations.Distinct().ToArray(),
-            duplexModes.Distinct().ToArray());
+            duplexModes.Distinct().ToArray(),
+            (pageResolutions ?? [])
+            .DistinctBy(static resolution => (
+                resolution.X,
+                resolution.Y,
+                resolution.QualitativeResolution))
+            .ToArray(),
+            (outputQualities ?? []).Distinct().ToArray(),
+            (outputColors ?? []).Distinct().ToArray());
     }
+}
+
+public static class PrintQualitySelector
+{
+    public static PageResolution? SelectHighestResolution(
+        IEnumerable<PageResolution> resolutions)
+    {
+        ArgumentNullException.ThrowIfNull(resolutions);
+
+        return resolutions
+            .Where(static resolution =>
+                resolution.X is > 0
+                || resolution.Y is > 0
+                || resolution.QualitativeResolution is not null
+                    and not PageQualitativeResolution.Unknown)
+            .OrderByDescending(ResolutionScore)
+            .ThenByDescending(static resolution => resolution.X ?? 0)
+            .ThenByDescending(static resolution => resolution.Y ?? 0)
+            .FirstOrDefault();
+    }
+
+    public static OutputQuality? SelectBestOutputQuality(
+        IEnumerable<OutputQuality> outputQualities)
+    {
+        ArgumentNullException.ThrowIfNull(outputQualities);
+
+        var candidates = outputQualities
+            .Where(static quality => quality != OutputQuality.Unknown)
+            .OrderByDescending(QualityScore)
+            .ToArray();
+        return candidates.Length == 0 ? null : candidates[0];
+    }
+
+    private static long ResolutionScore(PageResolution resolution)
+    {
+        if (resolution.X is { } x && resolution.Y is { } y)
+        {
+            return (long)Math.Min(x, y) * 1_000_000L + Math.Max(x, y);
+        }
+
+        return resolution.QualitativeResolution switch
+        {
+            PageQualitativeResolution.High => 900_000,
+            PageQualitativeResolution.Normal => 600_000,
+            PageQualitativeResolution.Default => 500_000,
+            PageQualitativeResolution.Other => 400_000,
+            PageQualitativeResolution.Draft => 100_000,
+            _ => 0,
+        };
+    }
+
+    private static int QualityScore(OutputQuality quality) =>
+        quality switch
+        {
+            OutputQuality.High => 800,
+            OutputQuality.Photographic => 700,
+            OutputQuality.Text => 650,
+            OutputQuality.Normal => 600,
+            OutputQuality.Automatic => 500,
+            OutputQuality.Fax => 200,
+            OutputQuality.Draft => 100,
+            _ => 0,
+        };
 }

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
+using PaperCraft.Core;
 
 namespace PaperCraft.App.Services.Printing;
 
@@ -10,6 +11,25 @@ public sealed record PrintPageContext(
     Rect PrintableArea);
 
 public delegate Visual PrintPageRenderer(PrintPageContext context);
+
+public static class PrintPageSelection
+{
+    public static IReadOnlyList<ProjectPage> SelectContentPages(
+        IEnumerable<ProjectPage> pages,
+        IEnumerable<int> selectedPageNumbers)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(selectedPageNumbers);
+
+        var selected = selectedPageNumbers.ToHashSet();
+        return pages
+            .Where(page =>
+                selected.Contains(page.Number) &&
+                page.Slots.Any(static slot => slot.AssetId.HasValue))
+            .OrderBy(static page => page.Number)
+            .ToArray();
+    }
+}
 
 public sealed class CallbackDocumentPaginator : DocumentPaginator
 {

@@ -64,6 +64,74 @@ public sealed class ImagePlacementCalculatorTests
         Assert.Equal(50, placement.RenderedBounds.Height, precision: 6);
     }
 
+    [Fact]
+    public void MapRenderedPointToImage_ReturnsSourceCoordinateAfterRotation()
+    {
+        var image = CreateSolidBitmap(200, 100, 96, Colors.Blue);
+
+        var sourcePoint = ImagePlacementCalculator.MapRenderedPointToImage(
+            new Rect(0, 0, 300, 300),
+            image,
+            FitMode.Contain,
+            rotationDegrees: 90,
+            new Point(150, 150));
+
+        Assert.NotNull(sourcePoint);
+        Assert.Equal(100, sourcePoint.Value.X, precision: 6);
+        Assert.Equal(50, sourcePoint.Value.Y, precision: 6);
+    }
+
+    [Fact]
+    public void MapRenderedPointToImage_IgnoresContainModeLetterbox()
+    {
+        var image = CreateSolidBitmap(200, 100, 96, Colors.Blue);
+
+        var sourcePoint = ImagePlacementCalculator.MapRenderedPointToImage(
+            new Rect(0, 0, 300, 300),
+            image,
+            FitMode.Contain,
+            rotationDegrees: 0,
+            new Point(150, 20));
+
+        Assert.Null(sourcePoint);
+    }
+
+    [Fact]
+    public void Crop_ChangesPlacementAndMapsMagnifierIntoVisibleSourceOnly()
+    {
+        var image = CreateSolidBitmap(200, 100, 96, Colors.Blue);
+        var crop = new ImageCrop(0.25, 0.1, 0.25, 0.1);
+
+        var sourceRect = ImagePlacementCalculator.GetCropSourceRect(image, crop);
+        var sourcePoint = ImagePlacementCalculator.MapRenderedPointToImage(
+            new Rect(0, 0, 200, 160),
+            image,
+            FitMode.Contain,
+            rotationDegrees: 0,
+            new Point(100, 80),
+            crop);
+
+        Assert.Equal(new Rect(50, 10, 100, 80), sourceRect);
+        Assert.NotNull(sourcePoint);
+        Assert.Equal(100, sourcePoint.Value.X, precision: 6);
+        Assert.Equal(50, sourcePoint.Value.Y, precision: 6);
+    }
+
+    [Fact]
+    public void SetDisplayedCropEdge_MapsThroughRotationAndKeepsVisibleRegion()
+    {
+        var crop = ImagePlacementCalculator.SetDisplayedCropEdge(
+            default,
+            CropEdge.Left,
+            value: 0.2,
+            rotationDegrees: 90);
+
+        Assert.Equal(0.2, crop.Bottom, precision: 8);
+        Assert.Equal(0, crop.Left);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new ImageCrop(0.95, 0, 0.05, 0));
+    }
+
     private static BitmapSource CreateSolidBitmap(
         int width,
         int height,

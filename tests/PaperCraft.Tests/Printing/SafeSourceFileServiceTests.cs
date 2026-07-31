@@ -50,6 +50,23 @@ public sealed class SafeSourceFileServiceTests
     }
 
     [Fact]
+    public void Recycle_TreatsAlreadyMissingSourceAsCompletedCleanup()
+    {
+        var sourcePath = Path.Combine(
+            Path.GetTempPath(),
+            $"papercraft-missing-{Guid.NewGuid():N}.png");
+        var recycleBin = new FakeRecycleBin(isSupported: true);
+
+        var result = new SafeSourceFileService(recycleBin).Recycle(
+            new SourceFileCandidate(sourcePath, IsEligible: true));
+
+        Assert.Equal(SourceFileRecycleStatus.SourceNotFound, result.Status);
+        Assert.True(result.IsCleanupComplete);
+        Assert.False(result.WasRecycled);
+        Assert.Equal(0, recycleBin.MoveCount);
+    }
+
+    [Fact]
     public void Recycle_PreservesExistingFile_WhenRecycleBinIsUnsupported()
     {
         var sourcePath = typeof(SafeSourceFileServiceTests).Assembly.Location;

@@ -25,6 +25,10 @@ public sealed class EditorWorkflowTests
 
             Assert.Single(editor.Assets);
             Assert.Single(editor.Pages);
+            Assert.All(
+                editor.Pages[0].Page.Slots,
+                static slot => Assert.Null(slot.AssetId));
+            editor.AssignAllAssetsToSlots();
             Assert.Equal(editor.Assets[0].Id, editor.Pages[0].Page.Slots[0].AssetId);
             editor.Assets[0].CacheOcr("windows-local|contain", "cached receipt text");
             editor.OcrText = "人工修正后的 OCR 汇总";
@@ -62,6 +66,40 @@ public sealed class EditorWorkflowTests
             Assert.Null(restored.ProjectPath);
             Assert.True(restored.IsDirty);
             Assert.Equal(90, restored.Pages[0].Page.Slots[0].RotationDegrees);
+        });
+    }
+
+    [Fact]
+    public void RemoveRecycledSources_RemovesMatchingAssetsAndTheirSlots()
+    {
+        using var temporary = new TemporaryDirectory();
+        var firstPath = Path.Combine(temporary.Path, "first.png");
+        var secondPath = Path.Combine(temporary.Path, "second.png");
+        CreateTestPng(firstPath);
+        CreateTestPng(secondPath);
+
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel();
+            await editor.ImportFilesAsync([firstPath, secondPath]);
+            editor.AssignAllAssetsToSlots();
+            var firstSourceId = editor.Assets[0].WorkingAsset.Asset.SourceFileId;
+            var secondAssetId = editor.Assets[1].Id;
+
+            var removed = editor.RemoveRecycledSources([firstSourceId]);
+
+            Assert.Equal(1, removed);
+            Assert.Single(editor.Assets);
+            Assert.Equal(secondAssetId, editor.Assets[0].Id);
+            Assert.Equal(secondAssetId, editor.Pages[0].Page.Slots[0].AssetId);
+            Assert.DoesNotContain(
+                editor.Pages.SelectMany(static page => page.Page.Slots),
+                slot => slot.AssetId != secondAssetId && slot.AssetId.HasValue);
+            Assert.True(File.Exists(firstPath));
+
+            editor.Undo();
+            Assert.Equal(2, editor.Assets.Count);
+            Assert.Equal(2, editor.Pages[0].Page.Slots.Count(slot => slot.AssetId.HasValue));
         });
     }
 
@@ -163,6 +201,7 @@ public sealed class EditorWorkflowTests
         {
             using var editor = new MainWindowViewModel();
             await editor.ImportFilesAsync(imagePaths);
+            editor.AssignAllAssetsToSlots();
             var assetIds = editor.Assets.Select(static asset => asset.Id).ToArray();
 
             editor.SelectedSlotIndex = 1;
@@ -242,7 +281,7 @@ public sealed class EditorWorkflowTests
     }
 
     [Fact]
-    public void AddBlankPage_InsertsBeforeSelectionAndSelectsInsertedPage()
+    public void AddBlankPage_InsertsAfterSelectionAndSelectsInsertedPage()
     {
         using var temporary = new TemporaryDirectory();
         var imagePaths = Enumerable.Range(1, 7)
@@ -257,6 +296,7 @@ public sealed class EditorWorkflowTests
         {
             using var editor = new MainWindowViewModel();
             await editor.ImportFilesAsync(imagePaths);
+            editor.AssignAllAssetsToSlots();
             Assert.Equal(2, editor.Pages.Count);
             var originalFirstPage = editor.Pages[0].Page.Slots
                 .Select(static slot => slot.AssetId)
@@ -269,16 +309,16 @@ public sealed class EditorWorkflowTests
             editor.AddBlankPage();
 
             Assert.Equal(3, editor.Pages.Count);
-            Assert.Equal(2, editor.SelectedPage?.Number);
+            Assert.Equal(3, editor.SelectedPage?.Number);
             Assert.All(
-                editor.Pages[1].Page.Slots,
+                editor.Pages[2].Page.Slots,
                 static slot => Assert.Null(slot.AssetId));
             Assert.Equal(
                 originalFirstPage,
                 editor.Pages[0].Page.Slots.Select(static slot => slot.AssetId));
             Assert.Equal(
                 originalSecondPage,
-                editor.Pages[2].Page.Slots.Select(static slot => slot.AssetId));
+                editor.Pages[1].Page.Slots.Select(static slot => slot.AssetId));
 
             editor.Undo();
             Assert.Equal(2, editor.Pages.Count);
@@ -289,22 +329,192 @@ public sealed class EditorWorkflowTests
 
             editor.Redo();
             Assert.Equal(3, editor.Pages.Count);
-            Assert.Equal(2, editor.SelectedPage?.Number);
+            Assert.Equal(3, editor.SelectedPage?.Number);
             Assert.All(
-                editor.Pages[1].Page.Slots,
+                editor.Pages[2].Page.Slots,
                 static slot => Assert.Null(slot.AssetId));
 
             editor.SelectedPage = null;
             editor.AddBlankPage();
 
             Assert.Equal(4, editor.Pages.Count);
-            Assert.Equal(1, editor.SelectedPage?.Number);
+            Assert.Equal(4, editor.SelectedPage?.Number);
             Assert.All(
-                editor.Pages[0].Page.Slots,
+                editor.Pages[3].Page.Slots,
                 static slot => Assert.Null(slot.AssetId));
             Assert.Equal(
                 originalFirstPage,
-                editor.Pages[1].Page.Slots.Select(static slot => slot.AssetId));
+                editor.Pages[0].Page.Slots.Select(static slot => slot.AssetId));
+        });
+    }
+
+    [Fact]
+    public void GridResize_IsPerPageAndNewPageInheritsCurrentProportions()
+    {
+        RunOnSta(() =>
+        {
+            using var editor = new MainWindowViewModel();
+            var originalWidths = editor.Pages[0].Page.Slots
+                .Where(static slot => slot.Row == 0)
+                .Select(static slot => slot.Bounds.Width)
+                .ToArray();
+            editor.AddBlankPage();
+
+            editor.BeginGridResize(GridAxis.Columns, boundaryIndex: 0);
+            editor.UpdateGridResize(deltaMillimeters: 18);
+            editor.CompleteGridResize();
+
+            var resizedWidths = editor.Pages[1].Page.Slots
+                .Where(static slot => slot.Row == 0)
+                .Select(static slot => slot.Bounds.Width)
+                .ToArray();
+            Assert.Equal(originalWidths, editor.Pages[0].Page.Slots
+                .Where(static slot => slot.Row == 0)
+                .Select(static slot => slot.Bounds.Width));
+            Assert.NotEqual(originalWidths[0], resizedWidths[0]);
+            Assert.Equal(
+                originalWidths.Sum(),
+                resizedWidths.Sum(),
+                precision: 8);
+
+            editor.AddBlankPage();
+            Assert.Equal(
+                resizedWidths,
+                editor.Pages[2].Page.Slots
+                    .Where(static slot => slot.Row == 0)
+                    .Select(static slot => slot.Bounds.Width));
+
+            editor.SelectedPage = editor.Pages[1];
+            editor.ResetCurrentPageGridAxis(GridAxis.Columns);
+            Assert.Equal(originalWidths, editor.Pages[1].Page.Slots
+                .Where(static slot => slot.Row == 0)
+                .Select(static slot => slot.Bounds.Width));
+            editor.Undo();
+            Assert.Equal(resizedWidths, editor.Pages[1].Page.Slots
+                .Where(static slot => slot.Row == 0)
+                .Select(static slot => slot.Bounds.Width));
+
+            editor.Undo();
+            Assert.Equal(2, editor.Pages.Count);
+            editor.Undo();
+            Assert.Equal(originalWidths, editor.Pages[1].Page.Slots
+                .Where(static slot => slot.Row == 0)
+                .Select(static slot => slot.Bounds.Width));
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public void DoubleClickAssignment_CanAppendTheSameAssetRepeatedly()
+    {
+        using var temporary = new TemporaryDirectory();
+        var imagePath = Path.Combine(temporary.Path, "repeat.png");
+        CreateTestPng(imagePath);
+
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel();
+            await editor.ImportFilesAsync([imagePath]);
+            editor.SelectedAsset = editor.Assets[0];
+
+            editor.AssignSelectedAssetToFirstSlotOfCurrentPage();
+            editor.AssignSelectedAssetToFirstSlotOfCurrentPage();
+            editor.AssignSelectedAssetToFirstSlotOfCurrentPage();
+
+            Assert.Equal(
+                [editor.Assets[0].Id, editor.Assets[0].Id, editor.Assets[0].Id],
+                editor.Pages[0].Page.Slots
+                    .Take(3)
+                    .Select(static slot => slot.AssetId));
+            Assert.Equal(1, editor.SelectedPage?.Number);
+            Assert.Equal(2, editor.SelectedSlotIndex);
+
+            editor.Undo();
+            Assert.Null(editor.Pages[0].Page.Slots[2].AssetId);
+        });
+    }
+
+    [Fact]
+    public void SlotCrop_IsUndoableResettableAndPersisted()
+    {
+        using var temporary = new TemporaryDirectory();
+        var imagePath = Path.Combine(temporary.Path, "crop-source.png");
+        var projectPath = Path.Combine(temporary.Path, "crop.pcraft");
+        CreateTestPng(imagePath);
+        var crop = new ImageCrop(0.1, 0.2, 0.15, 0.05);
+
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel();
+            await editor.ImportFilesAsync([imagePath]);
+            editor.AssignAllAssetsToSlots();
+            editor.SelectedSlotIndex = 0;
+
+            editor.BeginSlotCrop(0);
+            editor.UpdateSlotCrop(crop);
+            editor.CompleteSlotCrop();
+
+            Assert.Equal(crop, editor.Pages[0].Page.Slots[0].Crop);
+            editor.Undo();
+            Assert.True(editor.Pages[0].Page.Slots[0].Crop.IsEmpty);
+            editor.Redo();
+            Assert.Equal(crop, editor.Pages[0].Page.Slots[0].Crop);
+
+            editor.ResetSelectedSlotCrop();
+            Assert.True(editor.Pages[0].Page.Slots[0].Crop.IsEmpty);
+            editor.Undo();
+            Assert.Equal(crop, editor.Pages[0].Page.Slots[0].Crop);
+            await editor.SaveProjectAsync(projectPath);
+        });
+
+        RunOnSta(async () =>
+        {
+            using var restored = new MainWindowViewModel();
+            await restored.LoadProjectAsync(projectPath);
+            Assert.Equal(crop, restored.Pages[0].Page.Slots[0].Crop);
+        });
+    }
+
+    [Fact]
+    public void AssignFirstSlotAndClearAll_AreScopedUndoableOperations()
+    {
+        using var temporary = new TemporaryDirectory();
+        var firstPath = Path.Combine(temporary.Path, "first.png");
+        var secondPath = Path.Combine(temporary.Path, "second.png");
+        CreateTestPng(firstPath);
+        CreateTestPng(secondPath);
+
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel();
+            await editor.ImportFilesAsync([firstPath, secondPath]);
+            var selectedAssetId = editor.Assets[0].Id;
+            editor.SelectedAsset = editor.Assets[0];
+            editor.AddBlankPage();
+
+            editor.AssignSelectedAssetToFirstSlotOfCurrentPage();
+
+            Assert.Equal(2, editor.SelectedPage?.Number);
+            Assert.Equal(0, editor.SelectedSlotIndex);
+            Assert.Equal(selectedAssetId, editor.Pages[1].Page.Slots[0].AssetId);
+            Assert.All(
+                editor.Pages[0].Page.Slots,
+                static slot => Assert.Null(slot.AssetId));
+
+            Assert.True(editor.ClearAllAssets());
+            Assert.Empty(editor.Assets);
+            Assert.Single(editor.Pages);
+            Assert.All(
+                editor.Pages[0].Page.Slots,
+                static slot => Assert.Null(slot.AssetId));
+            Assert.True(File.Exists(firstPath));
+            Assert.True(File.Exists(secondPath));
+
+            editor.Undo();
+            Assert.Equal(2, editor.Assets.Count);
+            Assert.Equal(selectedAssetId, editor.Pages[1].Page.Slots[0].AssetId);
+            Assert.True(editor.ClearAllAssets());
+            Assert.False(editor.ClearAllAssets());
         });
     }
 

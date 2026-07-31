@@ -32,8 +32,13 @@ public static class ImageLoader
             source = new TransformedBitmap(source, new ScaleTransform(scale, scale));
         }
 
-        source.Freeze();
-        return source;
+        // BitmapFrame instances created by independent stream decoders can be
+        // conflated by WPF's XPS serializer, causing every slot/page to reuse
+        // the first decoded image. A pixel-backed copy gives each asset a
+        // stable identity while preserving its pixel size and DPI.
+        var isolated = new WriteableBitmap(source);
+        isolated.Freeze();
+        return isolated;
     }
 
     public static byte[] EncodePng(BitmapSource source)

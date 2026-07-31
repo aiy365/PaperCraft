@@ -16,6 +16,7 @@
         AllowDrop="True"
         Drop="Window_Drop"
         DragOver="Window_DragOver"
+        PreviewMouseDown="Window_PreviewMouseDown"
         PreviewKeyDown="Window_PreviewKeyDown"
         Closing="Window_Closing">
     <Window.Resources>
@@ -216,6 +217,14 @@
                 Padding="12,8">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button Style="{StaticResource PrimaryButton}"
+                            MinHeight="36"
+                            Margin="0,0,8,0"
+                            Padding="14,5"
+                            Content="导入图片 / PDF"
+                            ToolTip="从这里开始：将图片或 PDF 导入素材列表"
+                            Click="ImportFiles_Click" />
+
                     <Border Margin="0,0,8,0"
                             Background="White"
                             BorderBrush="{StaticResource BorderBrush}"
@@ -394,7 +403,6 @@
                 <Grid Margin="14">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
@@ -442,63 +450,143 @@
                         </Button>
                     </StackPanel>
 
-                    <WrapPanel Grid.Row="1" Margin="0,0,0,10">
-                        <Button Style="{StaticResource PrimaryButton}"
-                                Content="导入图片 / PDF"
-                                Click="ImportFiles_Click" />
-                        <Button Content="放入槽位" Click="AssignSelectedAsset_Click" />
-                        <Button Margin="0"
-                                Content="移除"
-                                Click="RemoveAsset_Click" />
-                    </WrapPanel>
-
                     <ListBox x:Name="AssetList"
-                             Grid.Row="2"
+                             Grid.Row="1"
                              ItemsSource="{Binding Assets}"
                              SelectedItem="{Binding SelectedAsset}"
                              BorderBrush="{StaticResource BorderBrush}"
                              BorderThickness="1"
                              Background="White"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             MouseDoubleClick="AssetList_MouseDoubleClick">
+                             MouseDoubleClick="AssetList_MouseDoubleClick"
+                             PreviewMouseRightButtonUp="AssetList_PreviewMouseRightButtonUp">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="5,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="58" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="50"
-                                            Height="50"
-                                            Background="#F8FAFC"
-                                            BorderBrush="{StaticResource BorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="5">
-                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1"
-                                                Margin="9,3,3,3"
-                                                VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding DisplayName}"
-                                                   FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding SourcePath}" />
-                                        <TextBlock Margin="0,4,0,0"
-                                                   FontSize="11"
-                                                   Foreground="{StaticResource MutedInkBrush}"
-                                                   Text="工程内缓存" />
-                                    </StackPanel>
-                                </Grid>
+                                <Border x:Name="AssetCard"
+                                        MinHeight="96"
+                                        Margin="2,3"
+                                        Padding="4"
+                                        Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="1"
+                                        CornerRadius="7">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="88" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="82"
+                                                Height="82"
+                                                Background="#F8FAFC"
+                                                BorderBrush="{StaticResource BorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="5"
+                                                Cursor="Hand"
+                                                ToolTip="单击打开独立预览窗"
+                                                MouseLeftButtonUp="AssetThumbnail_MouseLeftButtonUp">
+                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                        </Border>
+                                        <Grid Grid.Column="1" Margin="7,0,0,0">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="*" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock MaxHeight="54"
+                                                       FontWeight="SemiBold"
+                                                       LineHeight="18"
+                                                       Text="{Binding DisplayName}"
+                                                       TextWrapping="Wrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding SourcePath}" />
+
+                                            <Grid Grid.Row="1">
+                                                <TextBlock VerticalAlignment="Center"
+                                                           FontSize="11"
+                                                           Foreground="{StaticResource MutedInkBrush}"
+                                                           Text="工程内缓存" />
+                                                <StackPanel HorizontalAlignment="Right"
+                                                            Orientation="Horizontal"
+                                                            Visibility="{Binding IsNormalActionsVisible, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button Width="27"
+                                                            Height="25"
+                                                            MinHeight="0"
+                                                            Margin="0,0,4,0"
+                                                            Padding="0"
+                                                            Content="×"
+                                                            FontSize="16"
+                                                            ToolTip="仅从工程移除，保留源文件"
+                                                            Click="RemoveAssetCard_Click" />
+                                                    <Button Width="27"
+                                                            Height="25"
+                                                            MinHeight="0"
+                                                            Margin="0"
+                                                            Padding="0"
+                                                            FontFamily="Segoe Fluent Icons"
+                                                            Content="&#xE74D;"
+                                                            Tag="AssetRecycleAction"
+                                                            ToolTip="将原文件移入回收站，并移除同一源文件的全部素材"
+                                                            Visibility="{Binding CanRecycleSource, Converter={StaticResource BoolToVisibility}}"
+                                                            Click="ArmAssetRecycle_Click" />
+                                                </StackPanel>
+
+                                                <StackPanel HorizontalAlignment="Right"
+                                                            Orientation="Horizontal"
+                                                            Visibility="{Binding IsRecycleConfirmationVisible, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button MinWidth="50"
+                                                            Height="27"
+                                                            MinHeight="0"
+                                                            Margin="0,0,5,0"
+                                                            Padding="8,0"
+                                                            Content="取消"
+                                                            Tag="AssetRecycleAction"
+                                                            Click="CancelAssetRecycle_Click" />
+                                                    <Button Width="32"
+                                                            Height="27"
+                                                            MinHeight="0"
+                                                            Margin="0"
+                                                            Padding="0"
+                                                            Background="#F97316"
+                                                            BorderBrush="#EA580C"
+                                                            Foreground="White"
+                                                            FontSize="16"
+                                                            FontWeight="SemiBold"
+                                                            Content="✓"
+                                                            Tag="AssetRecycleAction"
+                                                            ToolTip="确认移入回收站"
+                                                            Click="ConfirmAssetRecycle_Click" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsRecycleConfirmationVisible}" Value="True">
+                                        <Setter TargetName="AssetCard" Property="Background" Value="#FFF7ED" />
+                                        <Setter TargetName="AssetCard" Property="BorderBrush" Value="#FB923C" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <TextBlock Grid.Row="3"
-                               Margin="2,9,2,0"
-                               FontSize="11"
-                               Foreground="{StaticResource MutedInkBrush}"
-                               TextWrapping="Wrap"
-                               Text="双击素材放入当前槽位；也可直接拖入文件或按 Ctrl+V 粘贴。" />
+                    <DockPanel Grid.Row="2"
+                               Margin="0,10,0,0"
+                               LastChildFill="True">
+                        <Button DockPanel.Dock="Left"
+                                Margin="0,0,6,0"
+                                Content="全部置入"
+                                Click="AssignAllAssets_Click" />
+                        <Button DockPanel.Dock="Left"
+                                Margin="0,0,10,0"
+                                Content="全清"
+                                ToolTip="清空素材和槽位，不删除源文件，可撤销"
+                                Click="ClearAllAssets_Click" />
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Foreground="{StaticResource MutedInkBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="双击素材依次追加，可重复放置。" />
+                    </DockPanel>
                 </Grid>
             </Border>
 
@@ -589,6 +677,8 @@
                                                   Tag="ActualSize"
                                                   Click="SetSlotFitMode_Click" />
                                     </MenuItem>
+                                    <MenuItem Header="重置图片裁切"
+                                              Click="ResetSelectedSlotCrop_Click" />
                                     <Separator />
                                     <MenuItem Header="清空槽位"
                                               InputGestureText="Delete"
@@ -725,7 +815,7 @@
                                 <Button Style="{StaticResource TinyButton}"
                                         Margin="0,0,4,0"
                                         Content="添加页面"
-                                        ToolTip="在当前页左侧添加空白页"
+                                        ToolTip="在当前页右侧添加空白页"
                                         Click="AddPage_Click" />
                                 <Button Style="{StaticResource TinyButton}"
                                         Margin="0,0,4,0"
@@ -791,91 +881,118 @@
                     Background="White"
                     BorderBrush="{StaticResource BorderBrush}"
                     BorderThickness="1,0,0,0">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="12,10">
-                        <TextBlock Style="{StaticResource WorkflowTitle}"
-                                   Text="3  识别与 AI" />
+                <Grid Margin="12,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" MinHeight="270" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                        <Border Margin="0,0,0,12"
-                                Padding="0,0,0,12"
-                                BorderBrush="{StaticResource BorderBrush}"
-                                BorderThickness="0,0,0,1">
-                            <StackPanel>
-                                <WrapPanel Margin="0,0,0,10">
-                                    <Button x:Name="RecognizeButton"
-                                            Style="{StaticResource PrimaryButton}"
-                                            Content="识别并生成"
-                                            Click="RecognizeAndGenerate_Click" />
-                                    <Button Content="仅识别" Click="RunOcrOnly_Click" />
-                                    <Button Content="根据 OCR 生成" Click="GenerateFromOcr_Click" />
-                                    <Button Margin="0"
-                                            Content="取消"
-                                            Click="CancelRecognition_Click" />
-                                </WrapPanel>
+                    <Border Margin="0,0,0,10"
+                            Padding="0,0,0,10"
+                            BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="0.9*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="1.1*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="1.2*" />
+                            </Grid.RowDefinitions>
 
-                                <DockPanel Margin="0,0,0,5">
-                                    <Button x:Name="SaveDefaultPromptButton"
-                                            DockPanel.Dock="Right"
-                                            MinHeight="26"
-                                            Padding="8,2"
-                                            Margin="8,0,0,0"
-                                            Content="保存为默认"
-                                            ToolTip="保存为以后新建工程使用的默认提示词"
-                                            Click="SaveDefaultPrompt_Click" />
-                                    <TextBlock VerticalAlignment="Center"
-                                               Text="报销整理提示词"
-                                               Style="{StaticResource SectionLabel}" />
-                                </DockPanel>
-                                <TextBox Height="52"
-                                         AcceptsReturn="True"
-                                         TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto"
-                                         VerticalContentAlignment="Top"
-                                         Text="{Binding Prompt, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Style="{StaticResource WorkflowTitle}"
+                                       Text="3  识别与 AI" />
+                            <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                                <Button x:Name="RecognizeButton"
+                                        Style="{StaticResource PrimaryButton}"
+                                        Content="识别并生成"
+                                        Click="RecognizeAndGenerate_Click" />
+                                <Button Content="仅识别" Click="RunOcrOnly_Click" />
+                                <Button Content="根据 OCR 生成" Click="GenerateFromOcr_Click" />
+                                <Button Margin="0"
+                                        Content="取消"
+                                        Click="CancelRecognition_Click" />
+                            </WrapPanel>
 
-                                <TextBlock Margin="0,8,0,0"
-                                           Text="OCR 文本（可人工修正）"
+                            <DockPanel Grid.Row="2" Margin="0,0,0,5">
+                                <Button x:Name="SaveDefaultPromptButton"
+                                        DockPanel.Dock="Right"
+                                        MinHeight="26"
+                                        Padding="8,2"
+                                        Margin="8,0,0,0"
+                                        Content="保存为默认"
+                                        ToolTip="保存为以后新建工程使用的默认提示词"
+                                        Click="SaveDefaultPrompt_Click" />
+                                <TextBlock VerticalAlignment="Center"
+                                           Text="报销整理提示词"
                                            Style="{StaticResource SectionLabel}" />
-                                <TextBox Height="58"
-                                         AcceptsReturn="True"
-                                         TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto"
-                                         VerticalContentAlignment="Top"
-                                         Text="{Binding OcrText, UpdateSourceTrigger=LostFocus}" />
+                            </DockPanel>
+                            <TextBox Grid.Row="3"
+                                     MinHeight="42"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top"
+                                     Text="{Binding Prompt, UpdateSourceTrigger=LostFocus}" />
 
-                                <DockPanel Margin="0,8,0,5">
-                                    <Button DockPanel.Dock="Right"
-                                            MinHeight="26"
-                                            Padding="8,2"
-                                            Margin="0"
-                                            Content="复制"
-                                            Click="CopyAiOutput_Click" />
-                                    <TextBlock VerticalAlignment="Center"
-                                               Text="AI 最终回复"
-                                               Style="{StaticResource SectionLabel}" />
-                                </DockPanel>
-                                <TextBox Height="64"
-                                         AcceptsReturn="True"
-                                         TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto"
-                                         VerticalContentAlignment="Top"
-                                         Text="{Binding AiOutput, UpdateSourceTrigger=LostFocus}" />
-                            </StackPanel>
-                        </Border>
+                            <TextBlock Grid.Row="4"
+                                       Margin="0,7,0,5"
+                                       Text="OCR 文本（可人工修正）"
+                                       Style="{StaticResource SectionLabel}" />
+                            <TextBox Grid.Row="5"
+                                     MinHeight="46"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top"
+                                     Text="{Binding OcrText, UpdateSourceTrigger=LostFocus}" />
 
-                        <TextBlock Margin="0,0,0,8"
-                                   Style="{StaticResource WorkflowTitle}"
-                                   Text="4  打印" />
+                            <DockPanel Grid.Row="6" Margin="0,7,0,5">
+                                <Button DockPanel.Dock="Right"
+                                        MinHeight="26"
+                                        Padding="8,2"
+                                        Margin="0"
+                                        Content="复制"
+                                        Click="CopyAiOutput_Click" />
+                                <TextBlock VerticalAlignment="Center"
+                                           Text="AI 最终回复"
+                                           Style="{StaticResource SectionLabel}" />
+                            </DockPanel>
+                            <TextBox Grid.Row="7"
+                                     MinHeight="48"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top"
+                                     Text="{Binding AiOutput, UpdateSourceTrigger=LostFocus}" />
+                        </Grid>
+                    </Border>
 
-                        <Border>
-                            <StackPanel>
+                    <ScrollViewer Grid.Row="1"
+                                  MaxHeight="390"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Margin="0,0,0,8"
+                                       Style="{StaticResource WorkflowTitle}"
+                                       Text="4  打印" />
+                            <Border>
+                                <StackPanel>
                                 <TextBlock Text="打印机" Style="{StaticResource SectionLabel}" />
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right"
-                                            Margin="8,0,0,0"
-                                            Content="刷新"
-                                            Click="RefreshPrinters_Click" />
+                                    <StackPanel DockPanel.Dock="Right"
+                                                Margin="8,0,0,0"
+                                                Orientation="Horizontal">
+                                        <Button Content="驱动设置"
+                                                ToolTip="打开 Windows 原生打印机首选项；单色打印出现粗网点时，可尝试系统半色调"
+                                                Click="OpenPrinterPreferences_Click" />
+                                        <Button Margin="0"
+                                                Content="刷新"
+                                                Click="RefreshPrinters_Click" />
+                                    </StackPanel>
                                     <ComboBox x:Name="PrinterCombo"
                                               Style="{StaticResource UnifiedComboBox}"
                                               ItemTemplate="{StaticResource PrinterQueueItemTemplate}"
@@ -940,10 +1057,11 @@
                                         Style="{StaticResource PrimaryButton}"
                                         Content="提交打印任务"
                                         Click="Print_Click" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
             </Border>
         </Grid>
     </DockPanel>

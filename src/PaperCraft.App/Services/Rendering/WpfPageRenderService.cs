@@ -44,7 +44,8 @@ public sealed class WpfPageRenderService
                     slotBounds,
                     image,
                     slot.FitModeOverride ?? defaultFitMode,
-                    slot.RotationDegrees);
+                    slot.RotationDegrees,
+                    slot.Crop);
             }
 
             context.Pop();
@@ -82,7 +83,8 @@ public sealed class WpfPageRenderService
                 localBounds,
                 image,
                 slot.FitModeOverride ?? defaultFitMode,
-                slot.RotationDegrees);
+                slot.RotationDegrees,
+                slot.Crop);
         }
 
         var pixelWidth = ToPixelDimension(slotWidth, outputDpi);
@@ -108,7 +110,8 @@ public sealed class WpfPageRenderService
         Rect slotBounds,
         BitmapSource? image,
         FitMode fitMode,
-        int rotationDegrees)
+        int rotationDegrees,
+        ImageCrop crop)
     {
         context.PushClip(new RectangleGeometry(slotBounds));
         context.DrawRectangle(Brushes.White, null, slotBounds);
@@ -119,7 +122,8 @@ public sealed class WpfPageRenderService
                 slotBounds,
                 image,
                 fitMode,
-                rotationDegrees);
+                rotationDegrees,
+                crop);
 
             if (placement.RotationDegrees != 0)
             {
@@ -129,7 +133,14 @@ public sealed class WpfPageRenderService
                     placement.RotationCenter.Y));
             }
 
-            context.DrawImage(image, placement.ImageDestination);
+            var brush = new ImageBrush(image)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = ImagePlacementCalculator.GetCropSourceRect(image, crop),
+                Stretch = Stretch.Fill,
+            };
+            RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+            context.DrawRectangle(brush, null, placement.ImageDestination);
 
             if (placement.RotationDegrees != 0)
             {

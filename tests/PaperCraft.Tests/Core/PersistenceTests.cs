@@ -30,6 +30,9 @@ public sealed class PersistenceTests
             loaded.Manifest.Assets[0].OcrCache["engine|rotation=90|cover"]);
         Assert.Equal(90, loaded.Manifest.Pages[0].Slots[0].RotationDegrees);
         Assert.Equal(FitMode.ActualSize, loaded.Manifest.Pages[0].Slots[0].FitModeOverride);
+        Assert.Equal(new ImageCrop(0.1, 0.05, 0.2, 0.15), loaded.Manifest.Pages[0].Slots[0].Crop);
+        Assert.Equal([1d], loaded.Manifest.Pages[0].RowWeights);
+        Assert.Equal([0.35, 0.65], loaded.Manifest.Pages[0].ColumnWeights);
         Assert.Single(loaded.AssetPaths);
         Assert.Equal(
             package.GetAssetContent(package.AssetPaths.Single()),
@@ -124,7 +127,7 @@ public sealed class PersistenceTests
             await using var writeStream = replacement.Open();
             await using var writer = new StreamWriter(writeStream, new UTF8Encoding(false));
             await writer.WriteAsync(json.Replace(
-                "\"formatVersion\": 1",
+                $"\"formatVersion\": {ProjectManifest.CurrentFormatVersion}",
                 "\"formatVersion\": 999",
                 StringComparison.Ordinal));
         }
@@ -160,14 +163,22 @@ public sealed class PersistenceTests
                 AssetKind.PdfPage,
                 new PdfPageInfo(2, 2)),
         };
-        var pages = AutoPaginator.Paginate(assets, setup).ToArray();
-        pages[0] = new ProjectPage(
-            pages[0].Number,
-            pages[0].Slots
-                .Select((slot, index) => index == 0
-                    ? slot.WithPresentation(90, FitMode.ActualSize)
-                    : slot)
-                .ToArray());
+        var rowWeights = new[] { 1d };
+        var columnWeights = new[] { 0.35, 0.65 };
+        var slots = GridCalculator.CalculateSlots(
+                setup,
+                rowWeights,
+                columnWeights)
+            .Select((slot, index) => slot
+                .Assign(assets[index].Id))
+            .ToArray();
+        slots[0] = slots[0]
+            .WithPresentation(90, FitMode.ActualSize)
+            .WithCrop(new ImageCrop(0.1, 0.05, 0.2, 0.15));
+        var pages = new[]
+        {
+            new ProjectPage(1, slots, rowWeights, columnWeights),
+        };
         var manifest = ProjectManifest.Create(
             name,
             setup,

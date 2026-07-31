@@ -18,6 +18,8 @@ public sealed class PrintTicketBuilderTests
             Orientation = PageOrientation.Landscape,
             Duplex = Duplexing.TwoSidedLongEdge,
             Copies = 2,
+            Resolution = new PageResolution(1200, 1200),
+            OutputQuality = OutputQuality.High,
         });
 
         Assert.Equal(PrintTicketBuildStatus.Ready, result.Status);
@@ -26,6 +28,9 @@ public sealed class PrintTicketBuilderTests
         Assert.Equal(PageOrientation.Landscape, result.Ticket.PageOrientation);
         Assert.Equal(Duplexing.TwoSidedLongEdge, result.Ticket.Duplexing);
         Assert.Equal(2, result.Ticket.CopyCount);
+        Assert.Equal(1200, result.Ticket.PageResolution?.X);
+        Assert.Equal(1200, result.Ticket.PageResolution?.Y);
+        Assert.Equal(OutputQuality.High, result.Ticket.OutputQuality);
     }
 
     [Fact]
@@ -138,6 +143,63 @@ public sealed class PrintTicketBuilderTests
 
         Assert.Equal(PrintTicketBuildStatus.DriverRejected, result.Status);
         Assert.Contains("份数", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_RejectsDriverResolutionFallback()
+    {
+        var driver = new FakePrintTicketDriver(
+            (_, requested) =>
+            {
+                requested.PageResolution = new PageResolution(600, 600);
+                return new DriverPrintTicketValidation(requested);
+            });
+
+        var result = new PrintTicketBuilder(driver).Build(new PrintTicketRequest
+        {
+            Resolution = new PageResolution(1200, 1200),
+        });
+
+        Assert.Equal(PrintTicketBuildStatus.DriverRejected, result.Status);
+        Assert.Contains("打印分辨率", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_AcceptsNumericResolution_WhenDriverDropsUnknownQualitativeLabel()
+    {
+        var driver = new FakePrintTicketDriver(
+            (_, requested) => new DriverPrintTicketValidation(requested));
+
+        var result = new PrintTicketBuilder(driver).Build(new PrintTicketRequest
+        {
+            Resolution = new PageResolution(
+                1200,
+                1200,
+                PageQualitativeResolution.Unknown),
+        });
+
+        Assert.Equal(PrintTicketBuildStatus.Ready, result.Status);
+        Assert.Equal(1200, result.Ticket?.PageResolution?.X);
+        Assert.Equal(1200, result.Ticket?.PageResolution?.Y);
+    }
+
+    [Fact]
+    public void Build_AcceptsHigherNumericResolution_ProposedByDriver()
+    {
+        var driver = new FakePrintTicketDriver(
+            (_, requested) =>
+            {
+                requested.PageResolution = new PageResolution(2400, 1200);
+                return new DriverPrintTicketValidation(requested);
+            });
+
+        var result = new PrintTicketBuilder(driver).Build(new PrintTicketRequest
+        {
+            Resolution = new PageResolution(1200, 1200),
+        });
+
+        Assert.Equal(PrintTicketBuildStatus.Ready, result.Status);
+        Assert.Equal(2400, result.Ticket?.PageResolution?.X);
     }
 
     [Fact]

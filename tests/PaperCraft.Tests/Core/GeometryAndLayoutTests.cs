@@ -96,6 +96,44 @@ public sealed class GeometryAndLayoutTests
     }
 
     [Fact]
+    public void WeightedGrid_ResizesOnlyTheRequestedBandsAndKeepsGaps()
+    {
+        var setup = new PageSetup(
+            PaperDefinition.Custom(new SizeMm(100, 80)),
+            new GridDefinition(
+                rows: 2,
+                columns: 2,
+                margins: ThicknessMm.Uniform(5),
+                horizontalGap: 4,
+                verticalGap: 2,
+                LayoutAreaMode.FullSheet));
+
+        var slots = GridCalculator.CalculateSlots(
+            setup,
+            rowWeights: [0.25, 0.75],
+            columnWeights: [0.4, 0.6]);
+
+        Assert.Equal(34.4, slots[0].Bounds.Width, precision: 8);
+        Assert.Equal(51.6, slots[1].Bounds.Width, precision: 8);
+        Assert.Equal(17, slots[0].Bounds.Height, precision: 8);
+        Assert.Equal(51, slots[2].Bounds.Height, precision: 8);
+        Assert.Equal(4, slots[1].Bounds.X - slots[0].Bounds.Right, precision: 8);
+        Assert.Equal(2, slots[2].Bounds.Y - slots[0].Bounds.Bottom, precision: 8);
+    }
+
+    [Fact]
+    public void ImageCrop_RequiresAVisibleFiniteRegion()
+    {
+        var crop = new ImageCrop(0.1, 0.2, 0.3, 0.1);
+
+        Assert.False(crop.IsEmpty);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new ImageCrop(0.5, 0, 0.5, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new ImageCrop(0, double.NaN, 0, 0));
+    }
+
+    [Fact]
     public void SafeAreaMode_RequiresContainedPrinterArea()
     {
         var grid = new GridDefinition(

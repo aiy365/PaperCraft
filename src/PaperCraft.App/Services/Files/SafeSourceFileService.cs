@@ -24,6 +24,10 @@ public sealed record SourceFileRecycleResult(
     string Message)
 {
     public bool WasRecycled => Status == SourceFileRecycleStatus.Recycled;
+
+    public bool IsCleanupComplete =>
+        Status is SourceFileRecycleStatus.Recycled
+            or SourceFileRecycleStatus.SourceNotFound;
 }
 
 public interface IWindowsRecycleBin

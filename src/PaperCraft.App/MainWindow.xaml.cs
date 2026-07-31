@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Printing;
@@ -7,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -31,11 +33,14 @@ public partial class MainWindow : Window
     private readonly WpfPrintTicketService _printTicketService = new();
     private readonly WpfPrintJobService _printJobService = new();
     private readonly SafeSourceFileService _sourceFileService = new();
+    private readonly WindowsShellContextMenu _shellContextMenu = new();
     private readonly WpfPageRenderService _pageRenderer = new();
     private readonly PdfPageRenderer _pdfRenderer = new();
     private readonly LocalSettingsStore _settingsStore = new();
     private readonly HttpClient _httpClient = new();
     private readonly DispatcherTimer _recoveryTimer;
+    private readonly Dictionary<Guid, BitmapSource> _detailImageCache = [];
+    private readonly Queue<Guid> _detailImageCacheOrder = [];
     private readonly string _recoveryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PaperCraft",
@@ -44,6 +49,8 @@ public partial class MainWindow : Window
     private ApplicationSettings _settings = new();
     private PrinterCapabilitiesSnapshot? _printerCapabilities;
     private CancellationTokenSource? _operationCancellation;
+    private CancellationTokenSource? _assetPreviewCancellation;
+    private CancellationTokenSource? _slotDetailCancellation;
     private bool _allowClose;
     private bool _isBusy;
     private bool _isSavingRecovery;
@@ -59,6 +66,29 @@ public partial class MainWindow : Window
 
         PaperPreview.SlotSelected += (_, index) => _viewModel.SelectedSlotIndex = index;
         PaperPreview.SlotSwapRequested += (_, move) => _viewModel.SwapSlots(move.Source, move.Target);
+        PaperPreview.DetailImageRequested += PaperPreview_DetailImageRequested;
+        PaperPreview.GridResizeStarted += (_, resize) =>
+            _viewModel.BeginGridResize(resize.Axis, resize.BoundaryIndex);
+        PaperPreview.GridResizeDeltaChanged += (_, deltaMm) =>
+            _viewModel.UpdateGridResize(deltaMm);
+        PaperPreview.GridResizeCompleted += (_, _) =>
+            _viewModel.CompleteGridResize();
+        PaperPreview.GridResizeResetRequested += (_, axis) =>
+            _viewModel.ResetCurrentPageGridAxis(axis);
+        PaperPreview.SlotCropStarted += (_, slotIndex) =>
+        {
+            _viewModel.SelectedSlotIndex = slotIndex;
+            _viewModel.BeginSlotCrop(slotIndex);
+        };
+        PaperPreview.SlotCropChanged += (_, crop) =>
+            _viewModel.UpdateSlotCrop(crop);
+        PaperPreview.SlotCropCompleted += (_, _) =>
+            _viewModel.CompleteSlotCrop();
+        PaperPreview.SlotCropResetRequested += (_, slotIndex) =>
+        {
+            _viewModel.SelectedSlotIndex = slotIndex;
+            _viewModel.ResetSelectedSlotCrop();
+        };
         _viewModel.Pages.CollectionChanged += Pages_CollectionChanged;
         _recoveryTimer = new DispatcherTimer
         {
@@ -110,6 +140,9 @@ public partial class MainWindow : Window
 
     private async void PasteIntoSelectedSlot_Click(object sender, RoutedEventArgs e) =>
         await PasteClipboardAsync(replaceSelectedSlot: true);
+
+    private void ResetSelectedSlotCrop_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.ResetSelectedSlotCrop();
 
     private static OpenFileDialog CreateImportDialog(string title) =>
         new()
@@ -163,13 +196,264 @@ public partial class MainWindow : Window
     }
 
     private void AssetList_MouseDoubleClick(object sender, MouseButtonEventArgs e) =>
-        _viewModel.AssignSelectedAssetToSlot();
+        _viewModel.AssignSelectedAssetToFirstSlotOfCurrentPage();
 
     private void AssignSelectedAsset_Click(object sender, RoutedEventArgs e) =>
         _viewModel.AssignSelectedAssetToSlot();
 
-    private void RemoveAsset_Click(object sender, RoutedEventArgs e) =>
+    private void AssignAllAssets_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.AssignAllAssetsToSlots();
+
+    private void ClearAllAssets_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.ClearAllAssets())
+        {
+            return;
+        }
+
+        CancelAssetPreviewRequest();
+        _slotDetailCancellation?.Cancel();
+        PaperPreview.ClearDetailImage();
+        _detailImageCache.Clear();
+        _detailImageCacheOrder.Clear();
+    }
+
+    private void RemoveAssetCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement
+            {
+                DataContext: AssetItemViewModel asset,
+            })
+        {
+            return;
+        }
+
+        CancelAllAssetRecycleConfirmations();
+        _viewModel.SelectedAsset = asset;
         _viewModel.RemoveSelectedAsset();
+        ClearPreviewImageCaches();
+        e.Handled = true;
+    }
+
+    private void ArmAssetRecycle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement
+            {
+                DataContext: AssetItemViewModel asset,
+            } ||
+            !asset.CanRecycleSource)
+        {
+            return;
+        }
+
+        CancelAllAssetRecycleConfirmations(asset);
+        _viewModel.SelectedAsset = asset;
+        asset.IsRecycleConfirmationVisible = true;
+        _viewModel.StatusMessage = asset.WorkingAsset.Asset.Kind == AssetKind.PdfPage
+            ? "再次确认：将 PDF 原文件移入回收站，并移除它的全部页面"
+            : "再次确认：将原文件移入回收站并移除素材";
+        e.Handled = true;
+    }
+
+    private void CancelAssetRecycle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement
+            {
+                DataContext: AssetItemViewModel asset,
+            })
+        {
+            asset.IsRecycleConfirmationVisible = false;
+            _viewModel.StatusMessage = "已取消删除源文件";
+        }
+
+        e.Handled = true;
+    }
+
+    private void AssetList_PreviewMouseRightButtonUp(
+        object sender,
+        MouseButtonEventArgs e)
+    {
+        var container = ItemsControl.ContainerFromElement(
+            AssetList,
+            e.OriginalSource as DependencyObject) as ListBoxItem;
+        if (container?.DataContext is not AssetItemViewModel asset)
+        {
+            return;
+        }
+
+        CancelAllAssetRecycleConfirmations();
+        _viewModel.SelectedAsset = asset;
+        var screenPosition = PointToScreen(e.GetPosition(this));
+        if (!_shellContextMenu.Show(
+                this,
+                asset.SourcePath,
+                screenPosition,
+                out var error))
+        {
+            _viewModel.StatusMessage =
+                $"无法打开源文件菜单：{DiagnosticRedactor.Redact(error ?? "未知错误")}";
+        }
+        else if (!File.Exists(asset.SourcePath))
+        {
+            _viewModel.StatusMessage =
+                "源文件已被移动或删除；工程内缓存仍可预览、保存和打印";
+        }
+
+        asset.RefreshSourceAvailability();
+        e.Handled = true;
+    }
+
+    private void ConfirmAssetRecycle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement
+            {
+                DataContext: AssetItemViewModel asset,
+            } ||
+            !asset.IsRecycleConfirmationVisible)
+        {
+            return;
+        }
+
+        var sourceId = asset.WorkingAsset.Asset.SourceFileId;
+        var sourceName = Path.GetFileName(asset.SourcePath);
+        var result = _sourceFileService.Recycle(
+            new SourceFileCandidate(asset.SourcePath, IsEligible: true));
+        asset.IsRecycleConfirmationVisible = false;
+        if (!result.IsCleanupComplete)
+        {
+            _viewModel.StatusMessage =
+                $"未删除“{sourceName}”：{DiagnosticRedactor.Redact(result.Message)}";
+            e.Handled = true;
+            return;
+        }
+
+        var removedCount = _viewModel.RemoveRecycledSources([sourceId]);
+        ClearPreviewImageCaches();
+        _viewModel.StatusMessage = result.WasRecycled
+            ? $"“{sourceName}”已移入回收站，并移除 {removedCount} 项素材"
+            : $"原文件已不存在，已移除 {removedCount} 项素材";
+        e.Handled = true;
+    }
+
+    private async void AssetThumbnail_MouseLeftButtonUp(
+        object sender,
+        MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not FrameworkElement
+            {
+                DataContext: AssetItemViewModel asset,
+            })
+        {
+            return;
+        }
+
+        _viewModel.SelectedAsset = asset;
+        CancelAssetPreviewRequest();
+        var cancellation = new CancellationTokenSource();
+        _assetPreviewCancellation = cancellation;
+        try
+        {
+            var image = await GetDetailImageAsync(asset, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            var preview = new AssetPreviewWindow(asset.DisplayName, image)
+            {
+                Owner = this,
+            };
+            preview.ShowDialog();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or
+            InvalidDataException or NotSupportedException or ArgumentException)
+        {
+            _viewModel.StatusMessage =
+                $"素材预览失败：{DiagnosticRedactor.Redact(exception.Message)}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_assetPreviewCancellation, cancellation))
+            {
+                _assetPreviewCancellation = null;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private async void PaperPreview_DetailImageRequested(object? sender, Guid assetId)
+    {
+        _slotDetailCancellation?.Cancel();
+        var asset = _viewModel.Assets.FirstOrDefault(candidate => candidate.Id == assetId);
+        if (asset is null)
+        {
+            _slotDetailCancellation = null;
+            PaperPreview.ClearDetailImage();
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _slotDetailCancellation = cancellation;
+        try
+        {
+            var image = await GetDetailImageAsync(asset, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (ReferenceEquals(_slotDetailCancellation, cancellation))
+            {
+                PaperPreview.SetDetailImage(assetId, image);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or
+            InvalidDataException or NotSupportedException or ArgumentException)
+        {
+            PaperPreview.ClearDetailImage();
+            _viewModel.StatusMessage =
+                $"放大镜预览失败：{DiagnosticRedactor.Redact(exception.Message)}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_slotDetailCancellation, cancellation))
+            {
+                _slotDetailCancellation = null;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private void CancelAssetPreviewRequest()
+    {
+        _assetPreviewCancellation?.Cancel();
+        _assetPreviewCancellation = null;
+    }
+
+    private void ClearPreviewImageCaches()
+    {
+        CancelAssetPreviewRequest();
+        _slotDetailCancellation?.Cancel();
+        _slotDetailCancellation = null;
+        PaperPreview.ClearDetailImage();
+        _detailImageCache.Clear();
+        _detailImageCacheOrder.Clear();
+    }
+
+    private void CancelAllAssetRecycleConfirmations(
+        AssetItemViewModel? except = null)
+    {
+        foreach (var asset in _viewModel.Assets)
+        {
+            if (!ReferenceEquals(asset, except))
+            {
+                asset.IsRecycleConfirmationVisible = false;
+            }
+        }
+    }
 
     private void AddPage_Click(object sender, RoutedEventArgs e) =>
         _viewModel.AddBlankPage();
@@ -551,6 +835,37 @@ public partial class MainWindow : Window
 
     private void RefreshPrinters_Click(object sender, RoutedEventArgs e) => RefreshPrinters();
 
+    private void OpenPrinterPreferences_Click(object sender, RoutedEventArgs e)
+    {
+        if (PrinterCombo.SelectedItem is not PrinterQueueInfo printer)
+        {
+            _viewModel.StatusMessage = "请先选择打印机";
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo("rundll32.exe")
+            {
+                UseShellExecute = false,
+            };
+            startInfo.ArgumentList.Add("printui.dll,PrintUIEntry");
+            startInfo.ArgumentList.Add("/e");
+            startInfo.ArgumentList.Add("/n");
+            startInfo.ArgumentList.Add(printer.Name);
+            _ = Process.Start(startInfo);
+            _viewModel.StatusMessage =
+                "已打开驱动设置；灰色出现粗网点时，可尝试“系统半色调”，并保持省墨关闭";
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException
+            or System.ComponentModel.Win32Exception)
+        {
+            _viewModel.StatusMessage =
+                $"无法打开驱动设置：{DiagnosticRedactor.Redact(exception.Message)}";
+        }
+    }
+
     private void RefreshPrinters()
     {
         var selectedName = (PrinterCombo.SelectedItem as PrinterQueueInfo)?.Name;
@@ -626,8 +941,22 @@ public partial class MainWindow : Window
         var duplexText = duplexModes.Count > 1
             ? string.Join(" / ", duplexModes.Select(DisplayDuplexCompact))
             : "仅单面";
+        var bestResolution = PrintQualitySelector.SelectHighestResolution(
+            result.Value.PageResolutions);
+        var resolutionText = bestResolution is null
+            ? null
+            : DisplayResolution(bestResolution);
+        var monochromeOnly =
+            result.Value.OutputColors.Count > 0 &&
+            result.Value.OutputColors.All(static color => color == OutputColor.Monochrome);
         PrinterCapabilityText.Text =
-            $"{paperCount} 种驱动纸张 · {duplexText} · {DisplayPrinterStatus(printer.Status)}";
+            $"{paperCount} 种驱动纸张 · {duplexText}" +
+            (resolutionText is null ? string.Empty : $" · 最高 {resolutionText}") +
+            (monochromeOnly ? " · 单色半色调" : string.Empty) +
+            $" · {DisplayPrinterStatus(printer.Status)}";
+        PrinterCapabilityText.ToolTip = monochromeOnly
+            ? "单色激光机会用黑白网点表现灰色。若网点过粗，可打开“驱动设置”尝试系统半色调或改善灰度打印。"
+            : null;
     }
 
     private static string DisplayPrinterStatus(PrintQueueStatus status)
@@ -685,6 +1014,22 @@ public partial class MainWindow : Window
             Duplexing.TwoSidedShortEdge => "短边双面",
             _ => "单面",
         };
+
+    private static string DisplayResolution(PageResolution resolution)
+    {
+        if (resolution.X is { } x && resolution.Y is { } y)
+        {
+            return $"{x}×{y} dpi";
+        }
+
+        return resolution.QualitativeResolution switch
+        {
+            PageQualitativeResolution.High => "高分辨率",
+            PageQualitativeResolution.Normal => "普通分辨率",
+            PageQualitativeResolution.Draft => "草稿分辨率",
+            _ => "驱动最高分辨率",
+        };
+    }
 
     private void PrintRangeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -753,6 +1098,38 @@ public partial class MainWindow : Window
             return;
         }
 
+        var selectedResolution = PrintQualitySelector.SelectHighestResolution(
+            exactCapabilities.Value.PageResolutions);
+        var selectedOutputQuality = PrintQualitySelector.SelectBestOutputQuality(
+            exactCapabilities.Value.OutputQualities);
+        if (selectedResolution is not null || selectedOutputQuality is not null)
+        {
+            ticketRequest = ticketRequest with
+            {
+                Resolution = selectedResolution,
+                OutputQuality = selectedOutputQuality,
+            };
+            ticketResult = _printTicketService.Build(printer.Name, ticketRequest);
+            if (!ticketResult.IsReady || ticketResult.Ticket is null)
+            {
+                ShowError(
+                    ticketResult.Error ?? "打印机驱动拒绝了最高质量设置。",
+                    "无法启用高质量打印");
+                return;
+            }
+
+            exactCapabilities = _printerCatalog.GetCapabilities(
+                printer.Name,
+                ticketResult.Ticket);
+            if (!exactCapabilities.IsSuccess || exactCapabilities.Value is null)
+            {
+                ShowError(
+                    exactCapabilities.Error ?? "驱动没有返回高质量票据的可打印区域。",
+                    "无法验证高质量打印票据");
+                return;
+            }
+        }
+
         if (!ApplyPrintableArea(exactCapabilities.Value))
         {
             ShowError(
@@ -763,13 +1140,14 @@ public partial class MainWindow : Window
 
         setup = _viewModel.CurrentPageSetup;
         var manifest = _viewModel.CreateManifest();
-        var selectedPages = manifest.Pages
-            .Where(page => pageNumbers.Contains(page.Number))
-            .OrderBy(static page => page.Number)
-            .ToArray();
-        if (selectedPages.Length == 0)
+        var selectedPages = PrintPageSelection.SelectContentPages(
+            manifest.Pages,
+            pageNumbers);
+        if (selectedPages.Count == 0)
         {
-            ShowError("所选范围没有可打印页面。", "打印");
+            ShowError(
+                "所选范围内没有可打印内容（空白页不会输出）。",
+                "打印");
             return;
         }
 
@@ -795,7 +1173,7 @@ public partial class MainWindow : Window
                         printCacheDirectory,
                         token);
                     var paginator = new CallbackDocumentPaginator(
-                        selectedPages.Length,
+                        selectedPages.Count,
                         pageSize,
                         printableArea,
                         context =>
@@ -827,7 +1205,11 @@ public partial class MainWindow : Window
 
                     submitted = true;
                     _viewModel.StatusMessage =
-                        "任务已提交 Windows 队列（这不代表已经物理出纸）";
+                        "任务已提交 Windows 队列" +
+                        (selectedResolution is null
+                            ? string.Empty
+                            : $" · {DisplayResolution(selectedResolution)}") +
+                        "（这不代表已经物理出纸）";
                 },
                 "打印任务提交失败");
         }
@@ -986,6 +1368,32 @@ public partial class MainWindow : Window
             cancellationToken);
     }
 
+    private async Task<BitmapSource> GetDetailImageAsync(
+        AssetItemViewModel asset,
+        CancellationToken cancellationToken)
+    {
+        if (_detailImageCache.TryGetValue(asset.Id, out var cached))
+        {
+            return cached;
+        }
+
+        var image = await LoadWorkingAssetBitmapAsync(
+            asset.WorkingAsset,
+            pdfWidth: 2400,
+            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        const int cacheLimit = 2;
+        while (_detailImageCache.Count >= cacheLimit &&
+               _detailImageCacheOrder.TryDequeue(out var expiredAssetId))
+        {
+            _detailImageCache.Remove(expiredAssetId);
+        }
+
+        _detailImageCache[asset.Id] = image;
+        _detailImageCacheOrder.Enqueue(asset.Id);
+        return image;
+    }
+
     private void RecycleEligibleSources(
         ProjectManifest manifest,
         IReadOnlyCollection<int> printedPageNumbers)
@@ -994,15 +1402,26 @@ public partial class MainWindow : Window
             manifest,
             printedPageNumbers);
         var recycled = 0;
+        var alreadyAbsent = 0;
         var failed = 0;
         var failureMessages = new List<string>();
+        var completedSourceIds = new List<Guid>();
         foreach (var source in eligible)
         {
             var result = _sourceFileService.Recycle(
                 new SourceFileCandidate(source.OriginalPath, IsEligible: true));
-            if (result.WasRecycled)
+            if (result.IsCleanupComplete)
             {
-                recycled++;
+                if (result.WasRecycled)
+                {
+                    recycled++;
+                }
+                else
+                {
+                    alreadyAbsent++;
+                }
+
+                completedSourceIds.Add(source.SourceFileId);
             }
             else
             {
@@ -1015,13 +1434,27 @@ public partial class MainWindow : Window
             .Select(static asset => asset.SourceFileId)
             .Distinct()
             .Count() - eligible.Count;
+        var removedAssets = _viewModel.RemoveRecycledSources(completedSourceIds);
+        if (removedAssets > 0)
+        {
+            CancelAssetPreviewRequest();
+            _slotDetailCancellation?.Cancel();
+            PaperPreview.ClearDetailImage();
+            _detailImageCache.Clear();
+            _detailImageCacheOrder.Clear();
+        }
+
         _viewModel.StatusMessage =
-            $"源文件处理完成：{recycled} 个进入回收站，{failed} 个失败，{retained} 个因部分打印而保留";
+            $"源文件处理完成：{recycled} 个进入回收站，{alreadyAbsent} 个原文件已不存在，" +
+            $"素材列表移除 {removedAssets} 项，" +
+            $"{failed} 个失败，{retained} 个因部分打印而保留";
 
         if (failureMessages.Count > 0)
         {
             ShowError(
-                $"已成功移入回收站：{recycled} 个\n保留/失败：{failed} 个\n\n" +
+                $"已成功移入回收站：{recycled} 个\n" +
+                $"原文件已不存在并移出列表：{alreadyAbsent} 个\n" +
+                $"保留/失败：{failed} 个\n\n" +
                 string.Join("\n", failureMessages.Take(8)),
                 "源文件处理结果");
         }
@@ -1208,6 +1641,10 @@ public partial class MainWindow : Window
             slot.AssetId,
             slot.RotationDegrees,
             fit,
+            slot.Crop.Left.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture),
+            slot.Crop.Top.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture),
+            slot.Crop.Right.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture),
+            slot.Crop.Bottom.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture),
             slot.Bounds.Width.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
             slot.Bounds.Height.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -1349,6 +1786,15 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape &&
+            _viewModel.Assets.Any(static asset => asset.IsRecycleConfirmationVisible))
+        {
+            CancelAllAssetRecycleConfirmations();
+            _viewModel.StatusMessage = "已取消删除源文件";
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape && _isBusy)
         {
             _operationCancellation?.Cancel();
@@ -1401,6 +1847,41 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
         }
+    }
+
+    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_viewModel.Assets.Any(static asset => asset.IsRecycleConfirmationVisible) ||
+            IsInsideAssetRecycleAction(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        CancelAllAssetRecycleConfirmations();
+        _viewModel.StatusMessage = "已取消删除源文件";
+    }
+
+    private static bool IsInsideAssetRecycleAction(DependencyObject? element)
+    {
+        while (element is not null)
+        {
+            if (element is FrameworkElement
+                {
+                    Tag: "AssetRecycleAction",
+                })
+            {
+                return true;
+            }
+
+            element = element switch
+            {
+                Visual => VisualTreeHelper.GetParent(element),
+                FrameworkContentElement contentElement => contentElement.Parent,
+                _ => LogicalTreeHelper.GetParent(element),
+            };
+        }
+
+        return false;
     }
 
     private async Task PasteClipboardAsync(bool replaceSelectedSlot = false)
@@ -1487,6 +1968,8 @@ public partial class MainWindow : Window
             _recoveryTimer.Stop();
             DeleteRecoveryFile();
             _operationCancellation?.Cancel();
+            _assetPreviewCancellation?.Cancel();
+            _slotDetailCancellation?.Cancel();
             _httpClient.Dispose();
             _viewModel.Dispose();
             return;

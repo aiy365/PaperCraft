@@ -1,4 +1,5 @@
 using System.Windows.Media.Imaging;
+using System.IO;
 using PaperCraft.App.Controls;
 using PaperCraft.App.Infrastructure;
 using PaperCraft.App.Services.Importing;
@@ -9,6 +10,7 @@ namespace PaperCraft.App.ViewModels;
 public sealed class AssetItemViewModel : ObservableObject
 {
     private string _ocrText;
+    private bool _isRecycleConfirmationVisible;
     private readonly Dictionary<string, string> _ocrCache;
 
     public AssetItemViewModel(WorkingAsset workingAsset)
@@ -29,6 +31,50 @@ public sealed class AssetItemViewModel : ObservableObject
     public BitmapSource Thumbnail => WorkingAsset.Thumbnail;
 
     public string SourcePath => WorkingAsset.Asset.OriginalPath;
+
+    public bool SourceFileExists =>
+        Path.IsPathFullyQualified(SourcePath) &&
+        File.Exists(SourcePath);
+
+    public bool CanRecycleSource
+    {
+        get
+        {
+            if (!SourceFileExists)
+            {
+                return false;
+            }
+
+            var clipboardDirectory = Path.GetFullPath(Path.Combine(
+                Path.GetTempPath(),
+                "PaperCraft",
+                "Clipboard"));
+            var sourcePath = Path.GetFullPath(SourcePath);
+            return !sourcePath.StartsWith(
+                clipboardDirectory + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public bool IsRecycleConfirmationVisible
+    {
+        get => _isRecycleConfirmationVisible;
+        set
+        {
+            if (SetProperty(ref _isRecycleConfirmationVisible, value))
+            {
+                OnPropertyChanged(nameof(IsNormalActionsVisible));
+            }
+        }
+    }
+
+    public bool IsNormalActionsVisible => !IsRecycleConfirmationVisible;
+
+    public void RefreshSourceAvailability()
+    {
+        OnPropertyChanged(nameof(SourceFileExists));
+        OnPropertyChanged(nameof(CanRecycleSource));
+    }
 
     public string OcrText
     {

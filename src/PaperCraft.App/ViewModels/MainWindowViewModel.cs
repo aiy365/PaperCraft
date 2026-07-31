@@ -19,8 +19,16 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 {
     private const string BuiltInReimbursementPrompt =
         "请根据以下 OCR 内容整理报销条目，信息不确定时明确标注待确认，不要臆测。";
+    private const double MinimumResizableSlotMillimeters = 12;
 
-    private sealed record SlotAssignment(Guid? AssetId, int RotationDegrees = 0, FitMode? FitMode = null);
+    private sealed record SlotAssignment(
+        Guid? AssetId,
+        int RotationDegrees = 0,
+        FitMode? FitMode = null,
+        ImageCrop Crop = default);
+    private sealed record PageGridState(
+        double[] RowWeights,
+        double[] ColumnWeights);
     private sealed record AssetSnapshot(
         WorkingAsset WorkingAsset,
         string OcrText,
@@ -42,15 +50,43 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         string AiOutput,
         IReadOnlyList<AssetSnapshot> Assets,
         IReadOnlyList<SlotAssignment> Assignments,
+        IReadOnlyList<PageGridState> PageGrids,
         int SelectedPageNumber,
         int SelectedSlotIndex);
+    private sealed class GridResizeSession(
+        int pageIndex,
+        GridAxis axis,
+        int boundaryIndex,
+        PageGridState baseline)
+    {
+        public int PageIndex { get; } = pageIndex;
+
+        public GridAxis Axis { get; } = axis;
+
+        public int BoundaryIndex { get; } = boundaryIndex;
+
+        public PageGridState Baseline { get; } = baseline;
+
+        public bool HasChanged { get; set; }
+    }
+    private sealed class CropEditSession(int globalSlotIndex, ImageCrop baseline)
+    {
+        public int GlobalSlotIndex { get; } = globalSlotIndex;
+
+        public ImageCrop Baseline { get; } = baseline;
+
+        public bool HasChanged { get; set; }
+    }
 
     private readonly WorkspaceSession _workspace;
     private readonly PdfPageRenderer _pdfRenderer;
     private readonly AssetImportService _importService;
     private readonly List<SlotAssignment> _assignments = [];
+    private readonly List<PageGridState> _pageGrids = [];
     private readonly List<EditorSnapshot> _undoHistory = [];
     private readonly List<EditorSnapshot> _redoHistory = [];
+    private GridResizeSession? _gridResizeSession;
+    private CropEditSession? _cropEditSession;
     private PageItemViewModel? _selectedPage;
     private AssetItemViewModel? _selectedAsset;
     private PaperPreviewModel? _preview;
@@ -567,17 +603,22 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 AssetId = importedIds[0],
                 RotationDegrees = 0,
                 FitMode = null,
+                Crop = default,
             };
             PlaceNewAssets(importedIds.Skip(1));
         }
         else
         {
-            PlaceNewAssets(importedIds);
+            RebuildPages();
         }
 
         if (result.Failures.Count > 0)
         {
             StatusMessage = $"已导入 {result.Assets.Count} 项，{result.Failures.Count} 项失败";
+        }
+        else if (!replaceSelectedSlot && result.Assets.Count > 0)
+        {
+            StatusMessage = $"已导入 {result.Assets.Count} 项素材，尚未放入槽位";
         }
         else
         {
@@ -598,11 +639,79 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         var globalIndex = ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
         EnsureAssignmentLength(globalIndex + 1);
         PushUndo();
-        var existing = _assignments[globalIndex];
-        _assignments[globalIndex] = existing with { AssetId = SelectedAsset.Id };
+        _assignments[globalIndex] = new SlotAssignment(SelectedAsset.Id);
         RebuildPages();
         StatusMessage = $"已将 {SelectedAsset.DisplayName} 放入槽位";
         MarkDirty();
+    }
+
+    public void AssignSelectedAssetToFirstSlotOfCurrentPage()
+    {
+        if (SelectedAsset is null || SelectedPage is null)
+        {
+            StatusMessage = "请先选择素材和页面";
+            return;
+        }
+
+        var startIndex = (SelectedPage.Number - 1) * Capacity;
+        var globalIndex = FindNextEmpty(startIndex);
+        PushUndo();
+        if (globalIndex < 0)
+        {
+            globalIndex = _assignments.Count;
+            EnsureAssignmentLength(globalIndex + Capacity);
+        }
+
+        _assignments[globalIndex] = new SlotAssignment(SelectedAsset.Id);
+        RebuildPages();
+        SelectedPage = Pages[globalIndex / Capacity];
+        SelectedSlotIndex = globalIndex % Capacity;
+        StatusMessage = $"已追加 {SelectedAsset.DisplayName}，可继续双击重复放置";
+        MarkDirty();
+    }
+
+    public void AssignAllAssetsToSlots()
+    {
+        var assignedAssetIds = _assignments
+            .Where(static assignment => assignment.AssetId.HasValue)
+            .Select(static assignment => assignment.AssetId!.Value)
+            .ToHashSet();
+        var unassignedAssetIds = Assets
+            .Where(asset => !assignedAssetIds.Contains(asset.Id))
+            .Select(static asset => asset.Id)
+            .ToArray();
+        if (unassignedAssetIds.Length == 0)
+        {
+            StatusMessage = Assets.Count == 0
+                ? "素材列表为空"
+                : "全部素材都已放入槽位";
+            return;
+        }
+
+        PushUndo();
+        PlaceNewAssets(unassignedAssetIds, startIndex: 0);
+        StatusMessage = $"已将 {unassignedAssetIds.Length} 项素材依次放入槽位";
+        MarkDirty();
+    }
+
+    public bool ClearAllAssets()
+    {
+        if (Assets.Count == 0)
+        {
+            StatusMessage = "素材列表为空";
+            return false;
+        }
+
+        PushUndo();
+        Assets.Clear();
+        _assignments.Clear();
+        _pageGrids.Clear();
+        SelectedAsset = null;
+        SelectedSlotIndex = -1;
+        RebuildPages();
+        StatusMessage = "已清空素材和槽位（源文件未删除，可撤销）";
+        MarkDirty();
+        return true;
     }
 
     public void ClearSelectedSlot()
@@ -662,6 +771,225 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         MarkDirty();
     }
 
+    public void BeginGridResize(GridAxis axis, int boundaryIndex)
+    {
+        if (SelectedPage is null || !Enum.IsDefined(axis))
+        {
+            return;
+        }
+
+        EnsurePageGridCount(Pages.Count);
+        var pageIndex = SelectedPage.Number - 1;
+        var grid = _pageGrids[pageIndex];
+        var weights = axis == GridAxis.Columns
+            ? grid.ColumnWeights
+            : grid.RowWeights;
+        if (boundaryIndex < 0 || boundaryIndex >= weights.Length - 1)
+        {
+            return;
+        }
+
+        _gridResizeSession = new GridResizeSession(
+            pageIndex,
+            axis,
+            boundaryIndex,
+            ClonePageGrid(grid));
+    }
+
+    public void UpdateGridResize(double deltaMillimeters)
+    {
+        if (_gridResizeSession is not { } session ||
+            !double.IsFinite(deltaMillimeters) ||
+            session.PageIndex >= _pageGrids.Count)
+        {
+            return;
+        }
+
+        var baselineWeights = session.Axis == GridAxis.Columns
+            ? session.Baseline.ColumnWeights
+            : session.Baseline.RowWeights;
+        var baselineSlots = GridCalculator.CalculateSlots(
+            BuildPageSetup(),
+            session.Baseline.RowWeights,
+            session.Baseline.ColumnWeights);
+        var availableLength = session.Axis == GridAxis.Columns
+            ? baselineSlots
+                .Where(static slot => slot.Row == 0)
+                .Sum(static slot => slot.Bounds.Width)
+            : baselineSlots
+                .Where(static slot => slot.Column == 0)
+                .Sum(static slot => slot.Bounds.Height);
+        if (availableLength <= 0)
+        {
+            return;
+        }
+
+        var adjusted = baselineWeights.ToArray();
+        var firstIndex = session.BoundaryIndex;
+        var secondIndex = firstIndex + 1;
+        var pairTotal = adjusted[firstIndex] + adjusted[secondIndex];
+        var feasibleMinimumMillimeters = Math.Min(
+            MinimumResizableSlotMillimeters,
+            availableLength * pairTotal * 0.45);
+        var minimumWeight = feasibleMinimumMillimeters / availableLength;
+        var firstWeight = Math.Clamp(
+            adjusted[firstIndex] + (deltaMillimeters / availableLength),
+            minimumWeight,
+            pairTotal - minimumWeight);
+        adjusted[firstIndex] = firstWeight;
+        adjusted[secondIndex] = pairTotal - firstWeight;
+
+        var changed = adjusted
+            .Where((value, index) => !value.Equals(baselineWeights[index]))
+            .Any();
+        if (!changed)
+        {
+            return;
+        }
+
+        if (!session.HasChanged)
+        {
+            PushUndo();
+            session.HasChanged = true;
+        }
+
+        var current = _pageGrids[session.PageIndex];
+        _pageGrids[session.PageIndex] = session.Axis == GridAxis.Columns
+            ? current with { ColumnWeights = adjusted }
+            : current with { RowWeights = adjusted };
+        RebuildPages();
+    }
+
+    public void CompleteGridResize()
+    {
+        if (_gridResizeSession is not { } session)
+        {
+            return;
+        }
+
+        _gridResizeSession = null;
+        if (!session.HasChanged)
+        {
+            return;
+        }
+
+        StatusMessage = session.Axis == GridAxis.Columns
+            ? "已调整当前页槽位宽度"
+            : "已调整当前页槽位高度";
+        MarkDirty();
+    }
+
+    public void ResetCurrentPageGridAxis(GridAxis axis)
+    {
+        if (SelectedPage is null || !Enum.IsDefined(axis))
+        {
+            return;
+        }
+
+        EnsurePageGridCount(Pages.Count);
+        var pageIndex = SelectedPage.Number - 1;
+        var current = _pageGrids[pageIndex];
+        var count = axis == GridAxis.Columns ? Columns : Rows;
+        var equalWeights = Enumerable.Repeat(1d / count, count).ToArray();
+        var currentWeights = axis == GridAxis.Columns
+            ? current.ColumnWeights
+            : current.RowWeights;
+        if (currentWeights.SequenceEqual(equalWeights))
+        {
+            StatusMessage = axis == GridAxis.Columns
+                ? "当前页槽位宽度已经等分"
+                : "当前页槽位高度已经等分";
+            return;
+        }
+
+        PushUndo();
+        _pageGrids[pageIndex] = axis == GridAxis.Columns
+            ? current with { ColumnWeights = equalWeights }
+            : current with { RowWeights = equalWeights };
+        RebuildPages();
+        StatusMessage = axis == GridAxis.Columns
+            ? "已恢复当前页槽位等宽"
+            : "已恢复当前页槽位等高";
+        MarkDirty();
+    }
+
+    public void BeginSlotCrop(int slotIndex)
+    {
+        if (SelectedPage is null || slotIndex < 0 || slotIndex >= Capacity)
+        {
+            return;
+        }
+
+        var globalIndex = ((SelectedPage.Number - 1) * Capacity) + slotIndex;
+        if (globalIndex >= _assignments.Count ||
+            _assignments[globalIndex].AssetId is null)
+        {
+            return;
+        }
+
+        _cropEditSession = new CropEditSession(
+            globalIndex,
+            _assignments[globalIndex].Crop);
+    }
+
+    public void UpdateSlotCrop(ImageCrop crop)
+    {
+        if (_cropEditSession is not { } session ||
+            session.GlobalSlotIndex >= _assignments.Count)
+        {
+            return;
+        }
+
+        _ = new ImageCrop(crop.Left, crop.Top, crop.Right, crop.Bottom);
+        if (crop == _assignments[session.GlobalSlotIndex].Crop)
+        {
+            return;
+        }
+
+        if (!session.HasChanged)
+        {
+            PushUndo();
+            session.HasChanged = true;
+        }
+
+        _assignments[session.GlobalSlotIndex] =
+            _assignments[session.GlobalSlotIndex] with { Crop = crop };
+        RebuildPages();
+    }
+
+    public void CompleteSlotCrop()
+    {
+        if (_cropEditSession is not { } session)
+        {
+            return;
+        }
+
+        _cropEditSession = null;
+        if (!session.HasChanged)
+        {
+            return;
+        }
+
+        StatusMessage = "已调整图片裁切范围";
+        MarkDirty();
+    }
+
+    public void ResetSelectedSlotCrop()
+    {
+        if (!TryGetSelectedAssignment(out var globalIndex, out var assignment) ||
+            assignment.AssetId is null ||
+            assignment.Crop.IsEmpty)
+        {
+            return;
+        }
+
+        PushUndo();
+        _assignments[globalIndex] = assignment with { Crop = default };
+        RebuildPages();
+        StatusMessage = "已重置图片裁切";
+        MarkDirty();
+    }
+
     public bool AdjustGrid(GridEdge edge, int delta)
     {
         if (!Enum.IsDefined(edge))
@@ -709,6 +1037,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         PushUndo();
         _rows = newRows;
         _columns = newColumns;
+        _pageGrids.Clear();
         OnPropertyChanged(nameof(Rows));
         OnPropertyChanged(nameof(Columns));
         RebuildPages(compactAssignments: true);
@@ -728,10 +1057,15 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public void AddBlankPage()
     {
         var insertionIndex = SelectedPage is null
-            ? 0
-            : Math.Clamp(SelectedPage.Number - 1, 0, Pages.Count - 1);
+            ? Pages.Count
+            : Math.Clamp(SelectedPage.Number, 0, Pages.Count);
         PushUndo();
         EnsureAssignmentLength(Pages.Count * Capacity);
+        EnsurePageGridCount(Pages.Count);
+        var inheritedGrid = SelectedPage is null
+            ? CreateDefaultPageGrid()
+            : ClonePageGrid(_pageGrids[SelectedPage.Number - 1]);
+        _pageGrids.Insert(insertionIndex, inheritedGrid);
         _assignments.InsertRange(
             insertionIndex * Capacity,
             Enumerable.Range(0, Capacity)
@@ -749,8 +1083,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         PushUndo();
-        var start = (SelectedPage.Number - 1) * Capacity;
+        var pageIndex = SelectedPage.Number - 1;
+        var start = pageIndex * Capacity;
         _assignments.RemoveRange(start, Math.Min(Capacity, _assignments.Count - start));
+        EnsurePageGridCount(Pages.Count);
+        _pageGrids.RemoveAt(pageIndex);
         var nextIndex = Math.Clamp(SelectedPage.Number - 1, 0, Math.Max(0, Pages.Count - 2));
         RebuildPages();
         SelectedPage = Pages[nextIndex];
@@ -773,9 +1110,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         PushUndo();
         EnsureAssignmentLength(Pages.Count * Capacity);
+        EnsurePageGridCount(Pages.Count);
         var source = _assignments.GetRange(from * Capacity, Capacity);
         _assignments.RemoveRange(from * Capacity, Capacity);
         _assignments.InsertRange(to * Capacity, source);
+        var sourceGrid = _pageGrids[from];
+        _pageGrids.RemoveAt(from);
+        _pageGrids.Insert(to, sourceGrid);
         RebuildPages();
         SelectedPage = Pages[to];
         MarkDirty();
@@ -805,6 +1146,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         var package = await ProjectPackageStore.LoadAsync(path, cancellationToken);
         Assets.Clear();
         _assignments.Clear();
+        _pageGrids.Clear();
         _selectedSlotIndex = -1;
 
         var cachedPaths = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -944,6 +1286,47 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         MarkDirty();
     }
 
+    public int RemoveRecycledSources(IEnumerable<Guid> sourceFileIds)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFileIds);
+        var sourceIds = sourceFileIds.ToHashSet();
+        if (sourceIds.Count == 0)
+        {
+            return 0;
+        }
+
+        var removedAssets = Assets
+            .Where(asset => sourceIds.Contains(asset.WorkingAsset.Asset.SourceFileId))
+            .ToArray();
+        if (removedAssets.Length == 0)
+        {
+            return 0;
+        }
+
+        PushUndo();
+        var removedAssetIds = removedAssets
+            .Select(static asset => asset.Id)
+            .ToHashSet();
+        for (var index = 0; index < _assignments.Count; index++)
+        {
+            if (_assignments[index].AssetId is { } assetId &&
+                removedAssetIds.Contains(assetId))
+            {
+                _assignments[index] = new SlotAssignment(null);
+            }
+        }
+
+        foreach (var asset in removedAssets)
+        {
+            Assets.Remove(asset);
+        }
+
+        SelectedAsset = Assets.FirstOrDefault();
+        RebuildPages(compactAssignments: true);
+        MarkDirty();
+        return removedAssets.Length;
+    }
+
     public void ApplyStartupPreferences(
         int rows,
         int columns,
@@ -981,6 +1364,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _prompt = normalizedPrompt;
         if (gridChanged)
         {
+            _pageGrids.Clear();
             OnPropertyChanged(nameof(Rows));
             OnPropertyChanged(nameof(Columns));
             RebuildPages(compactAssignments: true);
@@ -1011,6 +1395,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         PushUndo();
         Assets.Clear();
         _assignments.Clear();
+        _pageGrids.Clear();
         _projectName = "未命名工程";
         _paperKind = PaperKind.A4;
         _orientation = PageOrientation.Landscape;
@@ -1102,11 +1487,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private int Capacity => checked(Rows * Columns);
 
-    private void PlaceNewAssets(IEnumerable<Guid> assetIds)
+    private void PlaceNewAssets(IEnumerable<Guid> assetIds, int? startIndex = null)
     {
-        var cursor = SelectedPage is null || SelectedSlotIndex < 0
-            ? 0
-            : ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex;
+        var cursor = startIndex ?? (
+            SelectedPage is null || SelectedSlotIndex < 0
+                ? 0
+                : ((SelectedPage.Number - 1) * Capacity) + SelectedSlotIndex);
         foreach (var assetId in assetIds)
         {
             var empty = FindNextEmpty(cursor);
@@ -1140,6 +1526,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void ApplyManifest(ProjectManifest manifest)
     {
+        _assignments.Clear();
+        _pageGrids.Clear();
         _projectName = manifest.Name;
         _paperKind = manifest.PageSetup.Paper.Kind;
         _orientation = manifest.PageSetup.Paper.Orientation;
@@ -1158,12 +1546,16 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         foreach (var page in manifest.Pages)
         {
+            _pageGrids.Add(CreatePageGrid(
+                page.RowWeights,
+                page.ColumnWeights));
             foreach (var slot in page.Slots)
             {
                 _assignments.Add(new SlotAssignment(
                     slot.AssetId,
                     slot.RotationDegrees,
-                    slot.FitModeOverride));
+                    slot.FitModeOverride,
+                    slot.Crop));
             }
         }
 
@@ -1277,6 +1669,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         try
         {
+            if (compactAssignments)
+            {
+                _pageGrids.Clear();
+            }
+
             RebuildPages(compactAssignments);
             MarkDirty();
         }
@@ -1300,20 +1697,26 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         EnsureAssignmentLength(Capacity);
         var pageCount = Math.Max(1, (int)Math.Ceiling((double)_assignments.Count / Capacity));
         EnsureAssignmentLength(pageCount * Capacity);
+        EnsurePageGridCount(pageCount);
         var previousPage = SelectedPage?.Number ?? 1;
         var previousSlotIndex = SelectedSlotIndex;
         Pages.Clear();
-        var baseSlots = GridCalculator.CalculateSlots(setup);
         var thumbnails = Assets.ToDictionary(static asset => asset.Id);
         for (var pageIndex = 0; pageIndex < pageCount; pageIndex++)
         {
+            var pageGrid = _pageGrids[pageIndex];
+            var baseSlots = GridCalculator.CalculateSlots(
+                setup,
+                pageGrid.RowWeights,
+                pageGrid.ColumnWeights);
             var slots = new PageSlot[Capacity];
             for (var slotIndex = 0; slotIndex < Capacity; slotIndex++)
             {
                 var assignment = _assignments[(pageIndex * Capacity) + slotIndex];
                 var slot = baseSlots[slotIndex].WithPresentation(
                     assignment.RotationDegrees,
-                    assignment.FitMode);
+                    assignment.FitMode)
+                    .WithCrop(assignment.Crop);
                 if (assignment.AssetId is { } assetId)
                 {
                     slot = slot.Assign(assetId);
@@ -1322,7 +1725,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 slots[slotIndex] = slot;
             }
 
-            var projectPage = new ProjectPage(pageIndex + 1, slots);
+            var projectPage = new ProjectPage(
+                pageIndex + 1,
+                slots,
+                pageGrid.RowWeights,
+                pageGrid.ColumnWeights);
             Pages.Add(new PageItemViewModel(pageIndex + 1, projectPage)
             {
                 Preview = CreatePreviewModel(setup, projectPage, thumbnails),
@@ -1340,6 +1747,59 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             _assignments.Add(new SlotAssignment(null));
         }
+    }
+
+    private void EnsurePageGridCount(int count)
+    {
+        while (_pageGrids.Count < count)
+        {
+            _pageGrids.Add(_pageGrids.Count == 0
+                ? CreateDefaultPageGrid()
+                : ClonePageGrid(_pageGrids[^1]));
+        }
+
+        if (_pageGrids.Count > count)
+        {
+            _pageGrids.RemoveRange(count, _pageGrids.Count - count);
+        }
+    }
+
+    private PageGridState CreateDefaultPageGrid() =>
+        new(
+            Enumerable.Repeat(1d / Rows, Rows).ToArray(),
+            Enumerable.Repeat(1d / Columns, Columns).ToArray());
+
+    private PageGridState CreatePageGrid(
+        IReadOnlyList<double>? rowWeights,
+        IReadOnlyList<double>? columnWeights) =>
+        new(
+            NormalizeWeights(rowWeights, Rows),
+            NormalizeWeights(columnWeights, Columns));
+
+    private static PageGridState ClonePageGrid(PageGridState source) =>
+        new(
+            source.RowWeights.ToArray(),
+            source.ColumnWeights.ToArray());
+
+    private static double[] NormalizeWeights(
+        IReadOnlyList<double>? source,
+        int count)
+    {
+        var values = source?.ToArray()
+            ?? Enumerable.Repeat(1d, count).ToArray();
+        if (values.Length != count ||
+            values.Any(static value => !double.IsFinite(value) || value <= 0))
+        {
+            return Enumerable.Repeat(1d / count, count).ToArray();
+        }
+
+        var total = values.Sum();
+        for (var index = 0; index < values.Length; index++)
+        {
+            values[index] /= total;
+        }
+
+        return values;
     }
 
     private void RefreshPreviews()
@@ -1366,9 +1826,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return new PreviewSlotModel(
                 slot.Index,
                 slot.Bounds,
+                slot.AssetId,
                 asset?.Thumbnail,
                 fit,
                 slot.RotationDegrees,
+                slot.Crop,
                 asset?.DisplayName ?? $"+  {slot.Index + 1}");
         }).ToArray();
         return new PaperPreviewModel(
@@ -1456,6 +1918,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 asset.OcrText,
                 asset.GetOcrCacheSnapshot())).ToArray(),
             _assignments.ToArray(),
+            _pageGrids.Select(ClonePageGrid).ToArray(),
             SelectedPage?.Number ?? 1,
             SelectedSlotIndex);
 
@@ -1496,6 +1959,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
             _assignments.Clear();
             _assignments.AddRange(snapshot.Assignments);
+            _pageGrids.Clear();
+            _pageGrids.AddRange(snapshot.PageGrids.Select(ClonePageGrid));
             NotifyAllSettings();
             OnPropertyChanged(nameof(OcrText));
             RebuildPages();

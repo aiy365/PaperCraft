@@ -15,6 +15,10 @@ public sealed record PrintTicketRequest
     public Duplexing? Duplex { get; init; }
 
     public int? Copies { get; init; } = 1;
+
+    public PageResolution? Resolution { get; init; }
+
+    public OutputQuality? OutputQuality { get; init; }
 }
 
 public enum PrintTicketBuildStatus
@@ -178,6 +182,16 @@ public sealed class PrintTicketBuilder
         {
             ticket.CopyCount = copies;
         }
+
+        if (request.Resolution is { } resolution)
+        {
+            ticket.PageResolution = resolution;
+        }
+
+        if (request.OutputQuality is { } outputQuality)
+        {
+            ticket.OutputQuality = outputQuality;
+        }
     }
 
     private static List<string> FindRejectedSettings(
@@ -219,8 +233,79 @@ public sealed class PrintTicketBuilder
             rejected.Add("份数");
         }
 
+        if (request.Resolution is { } resolution
+            && !MatchesResolution(validatedTicket.PageResolution, resolution))
+        {
+            rejected.Add("打印分辨率");
+        }
+
+        if (request.OutputQuality is { } outputQuality
+            && validatedTicket.OutputQuality != outputQuality)
+        {
+            rejected.Add("打印质量");
+        }
+
         return rejected;
     }
+
+    private static bool MatchesResolution(
+        PageResolution? validated,
+        PageResolution requested)
+    {
+        if (validated is null)
+        {
+            return false;
+        }
+
+        var hasNumericResolution = false;
+        if (requested.X is > 0 and var requestedX)
+        {
+            hasNumericResolution = true;
+            if (validated.X is not { } validatedX || validatedX < requestedX)
+            {
+                return false;
+            }
+        }
+
+        if (requested.Y is > 0 and var requestedY)
+        {
+            hasNumericResolution = true;
+            if (validated.Y is not { } validatedY || validatedY < requestedY)
+            {
+                return false;
+            }
+        }
+
+        // Some Windows 11 drivers advertise numeric DPI together with the
+        // placeholder "Unknown", then omit that placeholder after ticket
+        // validation. Numeric DPI is authoritative in that case.
+        if (hasNumericResolution)
+        {
+            return true;
+        }
+
+        if (requested.QualitativeResolution is not { } requestedQualitative
+            || requestedQualitative == PageQualitativeResolution.Unknown)
+        {
+            return true;
+        }
+
+        return validated.QualitativeResolution is { } validatedQualitative
+               && validatedQualitative != PageQualitativeResolution.Unknown
+               && QualitativeResolutionRank(validatedQualitative)
+               >= QualitativeResolutionRank(requestedQualitative);
+    }
+
+    private static int QualitativeResolutionRank(PageQualitativeResolution resolution) =>
+        resolution switch
+        {
+            PageQualitativeResolution.High => 5,
+            PageQualitativeResolution.Normal => 4,
+            PageQualitativeResolution.Default => 3,
+            PageQualitativeResolution.Other => 2,
+            PageQualitativeResolution.Draft => 1,
+            _ => 0,
+        };
 
     private static PrintTicket CloneTicket(PrintTicket ticket)
     {

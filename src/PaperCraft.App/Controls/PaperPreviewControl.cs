@@ -11,6 +11,21 @@ namespace PaperCraft.App.Controls;
 public sealed class PaperPreviewControl : FrameworkElement
 {
     private int _dragSourceIndex = -1;
+    private GridAxis? _gridResizeAxis;
+    private int _gridResizeBoundaryIndex = -1;
+    private Point _gridResizeStart;
+    private double _gridResizeMillimeterScale;
+    private int _cropDragSlotIndex = -1;
+    private CropEdge? _cropDragEdge;
+    private ImageCrop _cropDragBaseline;
+    private CropEdge? _hoveredCropEdge;
+    private GridAxis? _hoveredGridAxis;
+    private int _hoveredGridBoundaryIndex = -1;
+    private int _magnifierSlotIndex = -1;
+    private Point _magnifierPosition;
+    private Guid? _detailImageAssetId;
+    private Guid? _requestedDetailAssetId;
+    private BitmapSource? _detailImage;
 
     public static readonly DependencyProperty ModelProperty = DependencyProperty.Register(
         nameof(Model),
@@ -34,6 +49,24 @@ public sealed class PaperPreviewControl : FrameworkElement
 
     public event EventHandler<(int Source, int Target)>? SlotSwapRequested;
 
+    public event EventHandler<Guid>? DetailImageRequested;
+
+    public event EventHandler<(GridAxis Axis, int BoundaryIndex)>? GridResizeStarted;
+
+    public event EventHandler<double>? GridResizeDeltaChanged;
+
+    public event EventHandler? GridResizeCompleted;
+
+    public event EventHandler<GridAxis>? GridResizeResetRequested;
+
+    public event EventHandler<int>? SlotCropStarted;
+
+    public event EventHandler<ImageCrop>? SlotCropChanged;
+
+    public event EventHandler? SlotCropCompleted;
+
+    public event EventHandler<int>? SlotCropResetRequested;
+
     public PaperPreviewModel? Model
     {
         get => (PaperPreviewModel?)GetValue(ModelProperty);
@@ -50,6 +83,23 @@ public sealed class PaperPreviewControl : FrameworkElement
     {
         get => (Thickness)GetValue(EdgeControlMarginProperty);
         private set => SetValue(EdgeControlMarginProperty, value);
+    }
+
+    public void SetDetailImage(Guid assetId, BitmapSource image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        _detailImageAssetId = assetId;
+        _requestedDetailAssetId = assetId;
+        _detailImage = image;
+        InvalidateVisual();
+    }
+
+    public void ClearDetailImage()
+    {
+        _detailImageAssetId = null;
+        _requestedDetailAssetId = null;
+        _detailImage = null;
+        HideMagnifier();
     }
 
     protected override void OnRender(DrawingContext drawingContext)
@@ -85,6 +135,14 @@ public sealed class PaperPreviewControl : FrameworkElement
         {
             DrawSlot(drawingContext, paperRect, scale, slot);
         }
+
+        if (IsHitTestVisible)
+        {
+            DrawGridDividers(drawingContext, paperRect, scale);
+            DrawCropOverlay(drawingContext, paperRect, scale);
+        }
+
+        DrawMagnifier(drawingContext, paperRect, scale);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -97,13 +155,67 @@ public sealed class PaperPreviewControl : FrameworkElement
             return;
         }
 
-        var selectedIndex = GetSlotAt(e.GetPosition(this));
+        var position = e.GetPosition(this);
+        if (TryGetGridDividerAt(
+                position,
+                out var axis,
+                out var boundaryIndex))
+        {
+            if (e.ClickCount >= 2)
+            {
+                HideMagnifier();
+                ClearHoveredGridDivider();
+                GridResizeResetRequested?.Invoke(this, axis);
+                e.Handled = true;
+                return;
+            }
+
+            var paperRect = GetPaperRect(Model.PaperSize);
+            _gridResizeAxis = axis;
+            _gridResizeBoundaryIndex = boundaryIndex;
+            _gridResizeStart = position;
+            _gridResizeMillimeterScale = paperRect.Width / Model.PaperSize.Width;
+            HideMagnifier();
+            CaptureMouse();
+            Cursor = axis == GridAxis.Columns
+                ? Cursors.SizeWE
+                : Cursors.SizeNS;
+            GridResizeStarted?.Invoke(this, (axis, boundaryIndex));
+            e.Handled = true;
+            return;
+        }
+
+        if (TryGetCropEdgeAt(position, out var cropSlot, out var cropEdge))
+        {
+            if (e.ClickCount >= 2)
+            {
+                SelectedSlotIndex = cropSlot.Index;
+                SlotSelected?.Invoke(this, cropSlot.Index);
+                HideMagnifier();
+                SlotCropResetRequested?.Invoke(this, cropSlot.Index);
+                e.Handled = true;
+                return;
+            }
+
+            _cropDragSlotIndex = cropSlot.Index;
+            _cropDragEdge = cropEdge;
+            _cropDragBaseline = cropSlot.Crop;
+            HideMagnifier();
+            CaptureMouse();
+            Cursor = GetCropCursor(cropEdge);
+            SlotCropStarted?.Invoke(this, cropSlot.Index);
+            e.Handled = true;
+            return;
+        }
+
+        var selectedIndex = GetSlotAt(position);
         if (selectedIndex < 0)
         {
             return;
         }
 
         _dragSourceIndex = selectedIndex;
+        HideMagnifier();
         CaptureMouse();
         SelectedSlotIndex = selectedIndex;
         SlotSelected?.Invoke(this, selectedIndex);
@@ -137,6 +249,20 @@ public sealed class PaperPreviewControl : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_gridResizeAxis is not null)
+        {
+            EndGridResize();
+            e.Handled = true;
+            return;
+        }
+
+        if (_cropDragEdge is not null)
+        {
+            EndCropDrag();
+            e.Handled = true;
+            return;
+        }
+
         if (_dragSourceIndex < 0)
         {
             return;
@@ -155,20 +281,138 @@ public sealed class PaperPreviewControl : FrameworkElement
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
+        EndGridResize(releaseCapture: false);
+        EndCropDrag(releaseCapture: false);
         _dragSourceIndex = -1;
     }
 
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var position = e.GetPosition(this);
+        if (_gridResizeAxis is { } resizeAxis)
+        {
+            var deltaPixels = resizeAxis == GridAxis.Columns
+                ? position.X - _gridResizeStart.X
+                : position.Y - _gridResizeStart.Y;
+            if (_gridResizeMillimeterScale > 0)
+            {
+                GridResizeDeltaChanged?.Invoke(
+                    this,
+                    deltaPixels / _gridResizeMillimeterScale);
+            }
+
+            Cursor = resizeAxis == GridAxis.Columns
+                ? Cursors.SizeWE
+                : Cursors.SizeNS;
+            HideMagnifier();
+            return;
+        }
+
+        if (_cropDragEdge is { } cropEdge &&
+            GetSlotModel(_cropDragSlotIndex) is { } cropSlot)
+        {
+            var cell = GetSlotDeviceRect(cropSlot);
+            var cropFrame = GetCropFrame(cell);
+            var value = cropEdge switch
+            {
+                CropEdge.Left => (position.X - cropFrame.Left) / cropFrame.Width,
+                CropEdge.Top => (position.Y - cropFrame.Top) / cropFrame.Height,
+                CropEdge.Right => (cropFrame.Right - position.X) / cropFrame.Width,
+                CropEdge.Bottom => (cropFrame.Bottom - position.Y) / cropFrame.Height,
+                _ => throw new ArgumentOutOfRangeException(nameof(cropEdge)),
+            };
+            var crop = ImagePlacementCalculator.SetDisplayedCropEdge(
+                _cropDragBaseline,
+                cropEdge,
+                value,
+                NormalizeRotation(cropSlot.RotationDegrees));
+            SlotCropChanged?.Invoke(this, crop);
+            Cursor = GetCropCursor(cropEdge);
+            HideMagnifier();
+            return;
+        }
+
+        if (_dragSourceIndex >= 0 || e.LeftButton == MouseButtonState.Pressed)
+        {
+            HideMagnifier();
+            return;
+        }
+
+        if (TryGetGridDividerAt(position, out var axis, out var boundaryIndex))
+        {
+            SetHoveredGridDivider(axis, boundaryIndex);
+            _hoveredCropEdge = null;
+            Cursor = axis == GridAxis.Columns
+                ? Cursors.SizeWE
+                : Cursors.SizeNS;
+            HideMagnifier();
+            return;
+        }
+
+        if (TryGetCropEdgeAt(position, out _, out var hoveredCropEdge))
+        {
+            ClearHoveredGridDivider();
+            if (_hoveredCropEdge != hoveredCropEdge)
+            {
+                _hoveredCropEdge = hoveredCropEdge;
+                InvalidateVisual();
+            }
+
+            Cursor = GetCropCursor(hoveredCropEdge);
+            HideMagnifier();
+            return;
+        }
+
+        ClearHoveredGridDivider();
+        if (_hoveredCropEdge is not null)
+        {
+            _hoveredCropEdge = null;
+            InvalidateVisual();
+        }
+
+        Cursor = Cursors.Arrow;
+        var slot = GetSlotModelAt(position);
+        if (slot?.AssetId is not { } assetId || slot.Image is null)
+        {
+            HideMagnifier();
+            return;
+        }
+
+        _magnifierSlotIndex = slot.Index;
+        _magnifierPosition = position;
+        if (_detailImageAssetId != assetId || _detailImage is null)
+        {
+            if (_requestedDetailAssetId != assetId)
+            {
+                _requestedDetailAssetId = assetId;
+                DetailImageRequested?.Invoke(this, assetId);
+            }
+        }
+
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        HideMagnifier();
+    }
+
     private int GetSlotAt(Point position)
+        => GetSlotModelAt(position)?.Index ?? -1;
+
+    private PreviewSlotModel? GetSlotModelAt(Point position)
     {
         if (Model is null)
         {
-            return -1;
+            return null;
         }
 
         var paperRect = GetPaperRect(Model.PaperSize);
         if (!paperRect.Contains(position))
         {
-            return -1;
+            return null;
         }
 
         var scale = paperRect.Width / Model.PaperSize.Width;
@@ -178,7 +422,7 @@ public sealed class PaperPreviewControl : FrameworkElement
             xMm >= slot.Bounds.X &&
             xMm <= slot.Bounds.Right &&
             yMm >= slot.Bounds.Y &&
-            yMm <= slot.Bounds.Bottom)?.Index ?? -1;
+            yMm <= slot.Bounds.Bottom);
     }
 
     private Rect GetPaperRect(SizeMm paperSize)
@@ -242,7 +486,14 @@ public sealed class PaperPreviewControl : FrameworkElement
 
         if (slot.Image is not null)
         {
-            DrawImage(context, cell, slot.Image, slot.FitMode, NormalizeRotation(slot.RotationDegrees), scale);
+            DrawImage(
+                context,
+                cell,
+                slot.Image,
+                slot.FitMode,
+                NormalizeRotation(slot.RotationDegrees),
+                scale,
+                slot.Crop);
         }
         else
         {
@@ -257,13 +508,172 @@ public sealed class PaperPreviewControl : FrameworkElement
         context.DrawRectangle(null, border, cell);
     }
 
+    private void DrawMagnifier(
+        DrawingContext context,
+        Rect paperRect,
+        double millimeterScale)
+    {
+        if (Model is null ||
+            _magnifierSlotIndex < 0 ||
+            _detailImage is null ||
+            _detailImageAssetId is null)
+        {
+            return;
+        }
+
+        var slot = Model.Slots.FirstOrDefault(candidate =>
+            candidate.Index == _magnifierSlotIndex &&
+            candidate.AssetId == _detailImageAssetId);
+        if (slot is null)
+        {
+            return;
+        }
+
+        var cell = ToDeviceRect(paperRect, slot.Bounds, millimeterScale);
+        var previewPixelsPerDip =
+            millimeterScale / UnitConversion.MillimetersToDip(1);
+        var logicalSlot = new Rect(
+            0,
+            0,
+            cell.Width / previewPixelsPerDip,
+            cell.Height / previewPixelsPerDip);
+        var logicalPointer = new Point(
+            (_magnifierPosition.X - cell.X) / previewPixelsPerDip,
+            (_magnifierPosition.Y - cell.Y) / previewPixelsPerDip);
+        var rotation = NormalizeRotation(slot.RotationDegrees);
+        var sourcePoint = ImagePlacementCalculator.MapRenderedPointToImage(
+            logicalSlot,
+            _detailImage,
+            slot.FitMode,
+            rotation,
+            logicalPointer,
+            slot.Crop);
+        if (sourcePoint is null)
+        {
+            return;
+        }
+
+        var frameSize = Math.Min(
+            188,
+            Math.Max(80, Math.Min(RenderSize.Width, RenderSize.Height) - 16));
+        const double offset = 18;
+        var frameX = _magnifierPosition.X + offset;
+        if (frameX + frameSize > RenderSize.Width - 8)
+        {
+            frameX = _magnifierPosition.X - frameSize - offset;
+        }
+
+        var frameY = _magnifierPosition.Y + offset;
+        if (frameY + frameSize > RenderSize.Height - 8)
+        {
+            frameY = _magnifierPosition.Y - frameSize - offset;
+        }
+
+        frameX = Math.Clamp(frameX, 8, Math.Max(8, RenderSize.Width - frameSize - 8));
+        frameY = Math.Clamp(frameY, 8, Math.Max(8, RenderSize.Height - frameSize - 8));
+        var frame = new Rect(frameX, frameY, frameSize, frameSize);
+        var inner = new Rect(
+            frame.X + 6,
+            frame.Y + 6,
+            Math.Max(1, frame.Width - 12),
+            Math.Max(1, frame.Height - 12));
+
+        context.DrawRoundedRectangle(
+            new SolidColorBrush(Color.FromArgb(45, 15, 23, 42)),
+            null,
+            new Rect(frame.X + 5, frame.Y + 6, frame.Width, frame.Height),
+            8,
+            8);
+        context.DrawRoundedRectangle(
+            Brushes.White,
+            new Pen(new SolidColorBrush(Color.FromRgb(100, 116, 139)), 1.2),
+            frame,
+            7,
+            7);
+        context.DrawRectangle(
+            new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+            null,
+            inner);
+
+        var cropSource = ImagePlacementCalculator.GetCropSourceRect(
+            _detailImage,
+            slot.Crop);
+        var sampleWidth = Math.Min(inner.Width, cropSource.Width);
+        var sampleHeight = Math.Min(inner.Height, cropSource.Height);
+        var sampleX = Math.Clamp(
+            sourcePoint.Value.X - (sampleWidth / 2),
+            cropSource.Left,
+            Math.Max(cropSource.Left, cropSource.Right - sampleWidth));
+        var sampleY = Math.Clamp(
+            sourcePoint.Value.Y - (sampleHeight / 2),
+            cropSource.Top,
+            Math.Max(cropSource.Top, cropSource.Bottom - sampleHeight));
+        var destination = new Rect(
+            inner.X + ((inner.Width - sampleWidth) / 2),
+            inner.Y + ((inner.Height - sampleHeight) / 2),
+            sampleWidth,
+            sampleHeight);
+        var brush = new ImageBrush(_detailImage)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(sampleX, sampleY, sampleWidth, sampleHeight),
+            Stretch = Stretch.Fill,
+        };
+        RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+
+        context.PushClip(new RectangleGeometry(inner, 3, 3));
+        if (rotation != 0)
+        {
+            context.PushTransform(new RotateTransform(
+                rotation,
+                inner.X + (inner.Width / 2),
+                inner.Y + (inner.Height / 2)));
+        }
+
+        context.DrawRectangle(brush, null, destination);
+        if (rotation != 0)
+        {
+            context.Pop();
+        }
+
+        context.Pop();
+        context.DrawRectangle(
+            null,
+            new Pen(new SolidColorBrush(Color.FromRgb(203, 213, 225)), 1),
+            inner);
+
+        var badge = new FormattedText(
+            "1:1",
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Microsoft YaHei UI"),
+            10,
+            Brushes.White,
+            1);
+        var badgeBounds = new Rect(
+            inner.X + 6,
+            inner.Y + 6,
+            badge.Width + 10,
+            badge.Height + 4);
+        context.DrawRoundedRectangle(
+            new SolidColorBrush(Color.FromArgb(205, 37, 99, 235)),
+            null,
+            badgeBounds,
+            4,
+            4);
+        context.DrawText(
+            badge,
+            new Point(badgeBounds.X + 5, badgeBounds.Y + 2));
+    }
+
     private static void DrawImage(
         DrawingContext context,
         Rect cell,
         BitmapSource image,
         FitMode fitMode,
         int rotation,
-        double millimeterScale)
+        double millimeterScale,
+        ImageCrop crop)
     {
         var previewPixelsPerDip =
             millimeterScale / UnitConversion.MillimetersToDip(1);
@@ -276,7 +686,8 @@ public sealed class PaperPreviewControl : FrameworkElement
             logicalSlot,
             image,
             fitMode,
-            rotation);
+            rotation,
+            crop);
         var destination = new Rect(
             cell.X + (placement.ImageDestination.X * previewPixelsPerDip),
             cell.Y + (placement.ImageDestination.Y * previewPixelsPerDip),
@@ -291,12 +702,379 @@ public sealed class PaperPreviewControl : FrameworkElement
                 cell.Y + (placement.RotationCenter.Y * previewPixelsPerDip)));
         }
 
-        context.DrawImage(image, destination);
+        var brush = new ImageBrush(image)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewbox = ImagePlacementCalculator.GetCropSourceRect(image, crop),
+            Stretch = Stretch.Fill,
+        };
+        RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+        context.DrawRectangle(brush, null, destination);
 
         if (placement.RotationDegrees != 0)
         {
             context.Pop();
         }
+    }
+
+    private void DrawGridDividers(
+        DrawingContext context,
+        Rect paperRect,
+        double scale)
+    {
+        if (Model is null || Model.Slots.Count < 2)
+        {
+            return;
+        }
+
+        var columns = GetAxisBands(GridAxis.Columns);
+        var rows = GetAxisBands(GridAxis.Rows);
+        if (columns.Count == 0 || rows.Count == 0)
+        {
+            return;
+        }
+
+        var gridLeft = paperRect.X + (columns[0].Start * scale);
+        var gridRight = paperRect.X + (columns[^1].End * scale);
+        var gridTop = paperRect.Y + (rows[0].Start * scale);
+        var gridBottom = paperRect.Y + (rows[^1].End * scale);
+
+        for (var index = 0; index < columns.Count - 1; index++)
+        {
+            var x = paperRect.X + (((columns[index].End + columns[index + 1].Start) / 2) * scale);
+            var emphasized =
+                _gridResizeAxis == GridAxis.Columns &&
+                _gridResizeBoundaryIndex == index ||
+                _hoveredGridAxis == GridAxis.Columns &&
+                _hoveredGridBoundaryIndex == index;
+            context.DrawLine(
+                CreateDividerPen(emphasized),
+                new Point(x, gridTop),
+                new Point(x, gridBottom));
+        }
+
+        for (var index = 0; index < rows.Count - 1; index++)
+        {
+            var y = paperRect.Y + (((rows[index].End + rows[index + 1].Start) / 2) * scale);
+            var emphasized =
+                _gridResizeAxis == GridAxis.Rows &&
+                _gridResizeBoundaryIndex == index ||
+                _hoveredGridAxis == GridAxis.Rows &&
+                _hoveredGridBoundaryIndex == index;
+            context.DrawLine(
+                CreateDividerPen(emphasized),
+                new Point(gridLeft, y),
+                new Point(gridRight, y));
+        }
+    }
+
+    private void DrawCropOverlay(
+        DrawingContext context,
+        Rect paperRect,
+        double scale)
+    {
+        if (Model is null ||
+            GetSlotModel(SelectedSlotIndex) is not { Image: not null } slot)
+        {
+            return;
+        }
+
+        var cell = ToDeviceRect(paperRect, slot.Bounds, scale);
+        var frame = GetCropFrame(cell);
+        var crop = ImagePlacementCalculator.MapCropToDisplayed(
+            slot.Crop,
+            NormalizeRotation(slot.RotationDegrees));
+        var cropRect = new Rect(
+            frame.Left + (frame.Width * crop.Left),
+            frame.Top + (frame.Height * crop.Top),
+            frame.Width * (1 - crop.Left - crop.Right),
+            frame.Height * (1 - crop.Top - crop.Bottom));
+        var shade = new SolidColorBrush(Color.FromArgb(45, 15, 23, 42));
+        context.DrawRectangle(
+            shade,
+            null,
+            new Rect(frame.Left, frame.Top, frame.Width, Math.Max(0, cropRect.Top - frame.Top)));
+        context.DrawRectangle(
+            shade,
+            null,
+            new Rect(frame.Left, cropRect.Bottom, frame.Width, Math.Max(0, frame.Bottom - cropRect.Bottom)));
+        context.DrawRectangle(
+            shade,
+            null,
+            new Rect(frame.Left, cropRect.Top, Math.Max(0, cropRect.Left - frame.Left), cropRect.Height));
+        context.DrawRectangle(
+            shade,
+            null,
+            new Rect(cropRect.Right, cropRect.Top, Math.Max(0, frame.Right - cropRect.Right), cropRect.Height));
+
+        DrawCropEdge(context, CropEdge.Left, cropRect.TopLeft, cropRect.BottomLeft);
+        DrawCropEdge(context, CropEdge.Top, cropRect.TopLeft, cropRect.TopRight);
+        DrawCropEdge(context, CropEdge.Right, cropRect.TopRight, cropRect.BottomRight);
+        DrawCropEdge(context, CropEdge.Bottom, cropRect.BottomLeft, cropRect.BottomRight);
+    }
+
+    private void DrawCropEdge(
+        DrawingContext context,
+        CropEdge edge,
+        Point start,
+        Point end)
+    {
+        var emphasized = _cropDragEdge == edge || _hoveredCropEdge == edge;
+        var pen = new Pen(
+            new SolidColorBrush(emphasized
+                ? Color.FromRgb(234, 88, 12)
+                : Color.FromRgb(71, 85, 105)),
+            emphasized ? 2.2 : 1.5)
+        {
+            DashStyle = new DashStyle([5, 3], 0),
+        };
+        context.DrawLine(pen, start, end);
+    }
+
+    private bool TryGetGridDividerAt(
+        Point position,
+        out GridAxis axis,
+        out int boundaryIndex)
+    {
+        axis = default;
+        boundaryIndex = -1;
+        if (Model is null)
+        {
+            return false;
+        }
+
+        var paperRect = GetPaperRect(Model.PaperSize);
+        var scale = paperRect.Width / Model.PaperSize.Width;
+        var columns = GetAxisBands(GridAxis.Columns);
+        var rows = GetAxisBands(GridAxis.Rows);
+        if (columns.Count == 0 || rows.Count == 0)
+        {
+            return false;
+        }
+
+        const double tolerance = 7;
+        var gridLeft = paperRect.X + (columns[0].Start * scale);
+        var gridRight = paperRect.X + (columns[^1].End * scale);
+        var gridTop = paperRect.Y + (rows[0].Start * scale);
+        var gridBottom = paperRect.Y + (rows[^1].End * scale);
+        if (position.Y >= gridTop - tolerance && position.Y <= gridBottom + tolerance)
+        {
+            for (var index = 0; index < columns.Count - 1; index++)
+            {
+                var x = paperRect.X + (((columns[index].End + columns[index + 1].Start) / 2) * scale);
+                if (Math.Abs(position.X - x) <= tolerance)
+                {
+                    axis = GridAxis.Columns;
+                    boundaryIndex = index;
+                    return true;
+                }
+            }
+        }
+
+        if (position.X >= gridLeft - tolerance && position.X <= gridRight + tolerance)
+        {
+            for (var index = 0; index < rows.Count - 1; index++)
+            {
+                var y = paperRect.Y + (((rows[index].End + rows[index + 1].Start) / 2) * scale);
+                if (Math.Abs(position.Y - y) <= tolerance)
+                {
+                    axis = GridAxis.Rows;
+                    boundaryIndex = index;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryGetCropEdgeAt(
+        Point position,
+        out PreviewSlotModel slot,
+        out CropEdge edge)
+    {
+        slot = null!;
+        edge = default;
+        if (Model is null ||
+            GetSlotModel(SelectedSlotIndex) is not { Image: not null } selected)
+        {
+            return false;
+        }
+
+        var cell = GetSlotDeviceRect(selected);
+        var frame = GetCropFrame(cell);
+        var crop = ImagePlacementCalculator.MapCropToDisplayed(
+            selected.Crop,
+            NormalizeRotation(selected.RotationDegrees));
+        var left = frame.Left + (frame.Width * crop.Left);
+        var top = frame.Top + (frame.Height * crop.Top);
+        var right = frame.Right - (frame.Width * crop.Right);
+        var bottom = frame.Bottom - (frame.Height * crop.Bottom);
+        const double tolerance = 7;
+
+        if (position.Y >= top - tolerance && position.Y <= bottom + tolerance)
+        {
+            if (Math.Abs(position.X - left) <= tolerance)
+            {
+                slot = selected;
+                edge = CropEdge.Left;
+                return true;
+            }
+
+            if (Math.Abs(position.X - right) <= tolerance)
+            {
+                slot = selected;
+                edge = CropEdge.Right;
+                return true;
+            }
+        }
+
+        if (position.X >= left - tolerance && position.X <= right + tolerance)
+        {
+            if (Math.Abs(position.Y - top) <= tolerance)
+            {
+                slot = selected;
+                edge = CropEdge.Top;
+                return true;
+            }
+
+            if (Math.Abs(position.Y - bottom) <= tolerance)
+            {
+                slot = selected;
+                edge = CropEdge.Bottom;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private IReadOnlyList<(double Start, double End)> GetAxisBands(GridAxis axis)
+    {
+        if (Model is null)
+        {
+            return [];
+        }
+
+        const double tolerance = 0.0001;
+        var bands = Model.Slots
+            .Select(slot => axis == GridAxis.Columns
+                ? (Start: slot.Bounds.X, End: slot.Bounds.Right)
+                : (Start: slot.Bounds.Y, End: slot.Bounds.Bottom))
+            .OrderBy(band => band.Start)
+            .ToList();
+        var unique = new List<(double Start, double End)>();
+        foreach (var band in bands)
+        {
+            if (unique.Count == 0 ||
+                Math.Abs(unique[^1].Start - band.Start) > tolerance)
+            {
+                unique.Add(band);
+            }
+        }
+
+        return unique;
+    }
+
+    private PreviewSlotModel? GetSlotModel(int slotIndex) =>
+        Model?.Slots.FirstOrDefault(slot => slot.Index == slotIndex);
+
+    private Rect GetSlotDeviceRect(PreviewSlotModel slot)
+    {
+        if (Model is null)
+        {
+            return Rect.Empty;
+        }
+
+        var paperRect = GetPaperRect(Model.PaperSize);
+        var scale = paperRect.Width / Model.PaperSize.Width;
+        return ToDeviceRect(paperRect, slot.Bounds, scale);
+    }
+
+    private static Rect GetCropFrame(Rect cell)
+    {
+        var inset = Math.Clamp(Math.Min(cell.Width, cell.Height) * 0.015, 3, 6);
+        return new Rect(
+            cell.Left + inset,
+            cell.Top + inset,
+            Math.Max(1, cell.Width - (inset * 2)),
+            Math.Max(1, cell.Height - (inset * 2)));
+    }
+
+    private static Cursor GetCropCursor(CropEdge edge) =>
+        edge is CropEdge.Left or CropEdge.Right
+            ? Cursors.SizeWE
+            : Cursors.SizeNS;
+
+    private static Pen CreateDividerPen(bool emphasized) =>
+        new(
+            new SolidColorBrush(emphasized
+                ? Color.FromRgb(37, 99, 235)
+                : Color.FromRgb(15, 23, 42)),
+            emphasized ? 4 : 3);
+
+    private void SetHoveredGridDivider(GridAxis axis, int boundaryIndex)
+    {
+        if (_hoveredGridAxis == axis &&
+            _hoveredGridBoundaryIndex == boundaryIndex)
+        {
+            return;
+        }
+
+        _hoveredGridAxis = axis;
+        _hoveredGridBoundaryIndex = boundaryIndex;
+        InvalidateVisual();
+    }
+
+    private void ClearHoveredGridDivider()
+    {
+        if (_hoveredGridAxis is null)
+        {
+            return;
+        }
+
+        _hoveredGridAxis = null;
+        _hoveredGridBoundaryIndex = -1;
+        InvalidateVisual();
+    }
+
+    private void EndGridResize(bool releaseCapture = true)
+    {
+        if (_gridResizeAxis is null)
+        {
+            return;
+        }
+
+        _gridResizeAxis = null;
+        _gridResizeBoundaryIndex = -1;
+        _gridResizeMillimeterScale = 0;
+        if (releaseCapture && IsMouseCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        Cursor = Cursors.Arrow;
+        GridResizeCompleted?.Invoke(this, EventArgs.Empty);
+        InvalidateVisual();
+    }
+
+    private void EndCropDrag(bool releaseCapture = true)
+    {
+        if (_cropDragEdge is null)
+        {
+            return;
+        }
+
+        _cropDragSlotIndex = -1;
+        _cropDragEdge = null;
+        if (releaseCapture && IsMouseCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        Cursor = Cursors.Arrow;
+        SlotCropCompleted?.Invoke(this, EventArgs.Empty);
+        InvalidateVisual();
     }
 
     private static Rect ToDeviceRect(Rect paperRect, RectMm bounds, double scale) =>
@@ -315,6 +1093,17 @@ public sealed class PaperPreviewControl : FrameworkElement
         }
 
         return normalized;
+    }
+
+    private void HideMagnifier()
+    {
+        if (_magnifierSlotIndex < 0)
+        {
+            return;
+        }
+
+        _magnifierSlotIndex = -1;
+        InvalidateVisual();
     }
 
     private static void DrawSlotPlaceholder(DrawingContext context, Rect cell, string label)

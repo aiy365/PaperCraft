@@ -10,6 +10,14 @@ public readonly record struct ImagePlacement(
     Point RotationCenter,
     int RotationDegrees);
 
+public enum CropEdge
+{
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
 public static class ImagePlacementCalculator
 {
     public const double FallbackDpi = UnitConversion.DipsPerInch;
@@ -21,7 +29,8 @@ public static class ImagePlacementCalculator
         Rect slotBounds,
         BitmapSource image,
         FitMode fitMode,
-        int rotationDegrees)
+        int rotationDegrees,
+        ImageCrop crop = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         ValidateSlot(slotBounds);
@@ -38,10 +47,15 @@ public static class ImagePlacementCalculator
                 "Rotation must be 0, 90, 180, or 270 degrees.");
         }
 
+        _ = new ImageCrop(crop.Left, crop.Top, crop.Right, crop.Bottom);
         var dpiX = GetUsableDpi(image.DpiX);
         var dpiY = GetUsableDpi(image.DpiY);
-        var pixelWidth = GetUsablePixelDimension(image.PixelWidth, image.Width, dpiX);
-        var pixelHeight = GetUsablePixelDimension(image.PixelHeight, image.Height, dpiY);
+        var pixelWidth =
+            GetUsablePixelDimension(image.PixelWidth, image.Width, dpiX) *
+            (1 - crop.Left - crop.Right);
+        var pixelHeight =
+            GetUsablePixelDimension(image.PixelHeight, image.Height, dpiY) *
+            (1 - crop.Top - crop.Bottom);
         var isQuarterTurn = rotationDegrees is 90 or 270;
 
         double renderedWidth;
@@ -80,6 +94,142 @@ public static class ImagePlacementCalculator
             rotationDegrees);
     }
 
+    public static Point? MapRenderedPointToImage(
+        Rect slotBounds,
+        BitmapSource image,
+        FitMode fitMode,
+        int rotationDegrees,
+        Point renderedPoint,
+        ImageCrop crop = default)
+    {
+        var placement = Calculate(
+            slotBounds,
+            image,
+            fitMode,
+            rotationDegrees,
+            crop);
+        var unrotatedPoint = RotateAround(
+            renderedPoint,
+            placement.RotationCenter,
+            -placement.RotationDegrees);
+        var destination = placement.ImageDestination;
+        if (!destination.Contains(unrotatedPoint))
+        {
+            return null;
+        }
+
+        var horizontalRatio =
+            (unrotatedPoint.X - destination.X) / destination.Width;
+        var verticalRatio =
+            (unrotatedPoint.Y - destination.Y) / destination.Height;
+        var sourceRect = GetCropSourceRect(image, crop);
+        return new Point(
+            sourceRect.X + (Math.Clamp(horizontalRatio, 0, 1) * sourceRect.Width),
+            sourceRect.Y + (Math.Clamp(verticalRatio, 0, 1) * sourceRect.Height));
+    }
+
+    public static Rect GetCropSourceRect(
+        BitmapSource image,
+        ImageCrop crop)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        _ = new ImageCrop(crop.Left, crop.Top, crop.Right, crop.Bottom);
+        return new Rect(
+            image.Width * crop.Left,
+            image.Height * crop.Top,
+            image.Width * (1 - crop.Left - crop.Right),
+            image.Height * (1 - crop.Top - crop.Bottom));
+    }
+
+    public static ImageCrop MapCropToDisplayed(
+        ImageCrop crop,
+        int rotationDegrees)
+    {
+        ValidateRotation(rotationDegrees);
+        return rotationDegrees switch
+        {
+            0 => crop,
+            90 => new ImageCrop(crop.Bottom, crop.Left, crop.Top, crop.Right),
+            180 => new ImageCrop(crop.Right, crop.Bottom, crop.Left, crop.Top),
+            270 => new ImageCrop(crop.Top, crop.Right, crop.Bottom, crop.Left),
+            _ => throw new ArgumentOutOfRangeException(nameof(rotationDegrees)),
+        };
+    }
+
+    public static ImageCrop SetDisplayedCropEdge(
+        ImageCrop crop,
+        CropEdge edge,
+        double value,
+        int rotationDegrees)
+    {
+        if (!Enum.IsDefined(edge))
+        {
+            throw new ArgumentOutOfRangeException(nameof(edge));
+        }
+
+        if (!double.IsFinite(value))
+        {
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+
+        var displayed = MapCropToDisplayed(crop, rotationDegrees);
+        const double minimumVisibleFraction = 0.05;
+        var maximum = edge switch
+        {
+            CropEdge.Left => 1 - minimumVisibleFraction - displayed.Right,
+            CropEdge.Top => 1 - minimumVisibleFraction - displayed.Bottom,
+            CropEdge.Right => 1 - minimumVisibleFraction - displayed.Left,
+            CropEdge.Bottom => 1 - minimumVisibleFraction - displayed.Top,
+            _ => throw new ArgumentOutOfRangeException(nameof(edge)),
+        };
+        value = Math.Clamp(value, 0, Math.Max(0, maximum));
+        displayed = edge switch
+        {
+            CropEdge.Left => new ImageCrop(
+                value,
+                displayed.Top,
+                displayed.Right,
+                displayed.Bottom),
+            CropEdge.Top => new ImageCrop(
+                displayed.Left,
+                value,
+                displayed.Right,
+                displayed.Bottom),
+            CropEdge.Right => new ImageCrop(
+                displayed.Left,
+                displayed.Top,
+                value,
+                displayed.Bottom),
+            CropEdge.Bottom => new ImageCrop(
+                displayed.Left,
+                displayed.Top,
+                displayed.Right,
+                value),
+            _ => throw new ArgumentOutOfRangeException(nameof(edge)),
+        };
+
+        return rotationDegrees switch
+        {
+            0 => displayed,
+            90 => new ImageCrop(
+                displayed.Top,
+                displayed.Right,
+                displayed.Bottom,
+                displayed.Left),
+            180 => new ImageCrop(
+                displayed.Right,
+                displayed.Bottom,
+                displayed.Left,
+                displayed.Top),
+            270 => new ImageCrop(
+                displayed.Bottom,
+                displayed.Left,
+                displayed.Top,
+                displayed.Right),
+            _ => throw new ArgumentOutOfRangeException(nameof(rotationDegrees)),
+        };
+    }
+
     private static double GetUsableDpi(double dpi)
     {
         return double.IsFinite(dpi) && dpi is >= MinimumUsableDpi and <= MaximumUsableDpi
@@ -114,6 +264,23 @@ public static class ImagePlacementCalculator
             height);
     }
 
+    private static Point RotateAround(Point point, Point center, double degrees)
+    {
+        if (degrees == 0)
+        {
+            return point;
+        }
+
+        var radians = degrees * Math.PI / 180;
+        var cosine = Math.Cos(radians);
+        var sine = Math.Sin(radians);
+        var offsetX = point.X - center.X;
+        var offsetY = point.Y - center.Y;
+        return new Point(
+            center.X + (offsetX * cosine) - (offsetY * sine),
+            center.Y + (offsetX * sine) + (offsetY * cosine));
+    }
+
     private static void ValidateSlot(Rect slotBounds)
     {
         if (slotBounds.IsEmpty
@@ -128,6 +295,16 @@ public static class ImagePlacementCalculator
                 nameof(slotBounds),
                 slotBounds,
                 "Slot bounds must be finite and have positive dimensions.");
+        }
+    }
+
+    private static void ValidateRotation(int rotationDegrees)
+    {
+        if (rotationDegrees is not (0 or 90 or 180 or 270))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(rotationDegrees),
+                "Rotation must be 0, 90, 180, or 270 degrees.");
         }
     }
 }

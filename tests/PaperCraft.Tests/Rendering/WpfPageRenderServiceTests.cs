@@ -86,6 +86,32 @@ public sealed class WpfPageRenderServiceTests
         AssertPixel(bitmap, 19, 19, Colors.White);
     }
 
+    [Fact]
+    public void RenderPage_AppliesNonDestructiveCropBeforeFit()
+    {
+        var setup = CreateOneSlotSetup(25.4, 25.4);
+        var assetId = Guid.NewGuid();
+        var slot = GridCalculator.CalculateSlots(setup)[0]
+            .Assign(assetId)
+            .WithCrop(new ImageCrop(0.5, 0, 0, 0));
+        var page = new ProjectPage(1, [slot]);
+        var source = CreateSplitBitmap(
+            width: 100,
+            height: 100,
+            Colors.Red,
+            Colors.Blue);
+
+        var visual = new WpfPageRenderService().RenderPage(
+            setup,
+            page,
+            FitMode.Contain,
+            new Dictionary<Guid, BitmapSource> { [assetId] = source });
+        var bitmap = RasterizeAtNinetySixDpi(visual, 96, 96);
+
+        AssertPixel(bitmap, 48, 48, Colors.Blue, tolerance: 2);
+        AssertPixel(bitmap, 70, 48, Colors.Blue, tolerance: 2);
+    }
+
     private static PageSetup CreateOneSlotSetup(double widthMm, double heightMm)
     {
         return new PageSetup(
@@ -109,6 +135,40 @@ public sealed class WpfPageRenderServiceTests
             pixels[index + 1] = color.G;
             pixels[index + 2] = color.R;
             pixels[index + 3] = color.A;
+        }
+
+        var bitmap = BitmapSource.Create(
+            width,
+            height,
+            96,
+            96,
+            PixelFormats.Bgra32,
+            palette: null,
+            pixels,
+            stride);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static BitmapSource CreateSplitBitmap(
+        int width,
+        int height,
+        Color left,
+        Color right)
+    {
+        var stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var color = x < width / 2 ? left : right;
+                var index = (y * stride) + (x * 4);
+                pixels[index] = color.B;
+                pixels[index + 1] = color.G;
+                pixels[index + 2] = color.R;
+                pixels[index + 3] = color.A;
+            }
         }
 
         var bitmap = BitmapSource.Create(
