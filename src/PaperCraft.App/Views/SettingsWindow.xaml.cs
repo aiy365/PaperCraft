@@ -108,6 +108,20 @@ public partial class SettingsWindow : Window
             settings.CustomPaperWidthMm.ToString("0.##", CultureInfo.CurrentCulture);
         CustomPaperHeightBox.Text =
             settings.CustomPaperHeightMm.ToString("0.##", CultureInfo.CurrentCulture);
+        ReimbursementArchiveRootBox.Text = string.IsNullOrWhiteSpace(settings.ReimbursementArchiveRoot)
+            ? @"C:\证件\纸匠报销归档"
+            : settings.ReimbursementArchiveRoot;
+        ReimbursementUnitBox.Text = settings.ReimbursementUnit;
+        ReimbursementFormWidthBox.Text =
+            settings.ReimbursementFormWidthMm.ToString("0.##", CultureInfo.CurrentCulture);
+        ReimbursementFormHeightBox.Text =
+            settings.ReimbursementFormHeightMm.ToString("0.##", CultureInfo.CurrentCulture);
+        ReimbursementFormOffsetXBox.Text =
+            settings.ReimbursementFormOffsetXmm.ToString("0.##", CultureInfo.CurrentCulture);
+        ReimbursementFormOffsetYBox.Text =
+            settings.ReimbursementFormOffsetYmm.ToString("0.##", CultureInfo.CurrentCulture);
+        ReimbursementFormScaleBox.Text =
+            settings.ReimbursementFormScale.ToString("0.###", CultureInfo.CurrentCulture);
         var aiDrafts = new List<AiProfileDraft>();
         foreach (var profile in settings.AiProviders)
         {
@@ -480,6 +494,7 @@ public partial class SettingsWindow : Window
         settings = new ApplicationSettings
         {
             LastPrinterName = _loadedSettings.LastPrinterName,
+            LastReimbursementPrinterName = _loadedSettings.LastReimbursementPrinterName,
             LastGridRows = _loadedSettings.LastGridRows,
             LastGridColumns = _loadedSettings.LastGridColumns,
         };
@@ -500,6 +515,79 @@ public partial class SettingsWindow : Window
 
         settings.CustomPaperWidthMm = customPaperWidth;
         settings.CustomPaperHeightMm = customPaperHeight;
+
+        if (string.IsNullOrWhiteSpace(ReimbursementArchiveRootBox.Text))
+        {
+            error = "报销归档目录不能为空。";
+            return false;
+        }
+
+        if (!Path.IsPathFullyQualified(ReimbursementArchiveRootBox.Text.Trim()))
+        {
+            error = "报销归档目录必须是完整路径。";
+            return false;
+        }
+
+        if (!TryParseDouble(ReimbursementFormWidthBox.Text, out var formWidth) ||
+            formWidth is < 50 or > 500)
+        {
+            error = "报销单套打宽度必须是 50–500 mm 之间的数字。";
+            return false;
+        }
+
+        if (!TryParseDouble(ReimbursementFormHeightBox.Text, out var formHeight) ||
+            formHeight is < 50 or > 500)
+        {
+            error = "报销单套打高度必须是 50–500 mm 之间的数字。";
+            return false;
+        }
+
+        if (!TryParseDouble(ReimbursementFormOffsetXBox.Text, out var formOffsetX) ||
+            formOffsetX is < -100 or > 100)
+        {
+            error = "报销单横向偏移必须是 -100–100 mm 之间的数字。";
+            return false;
+        }
+
+        if (!TryParseDouble(ReimbursementFormOffsetYBox.Text, out var formOffsetY) ||
+            formOffsetY is < -100 or > 100)
+        {
+            error = "报销单纵向偏移必须是 -100–100 mm 之间的数字。";
+            return false;
+        }
+
+        if (!TryParseDouble(ReimbursementFormScaleBox.Text, out var formScale) ||
+            formScale is < 0.5 or > 2)
+        {
+            error = "报销单整体缩放必须是 0.5–2 之间的数字。";
+            return false;
+        }
+
+        settings.ReimbursementArchiveRoot = ReimbursementArchiveRootBox.Text.Trim();
+        settings.ReimbursementUnit = string.IsNullOrWhiteSpace(ReimbursementUnitBox.Text)
+            ? "IT"
+            : ReimbursementUnitBox.Text.Trim();
+        settings.ReimbursementFormWidthMm = formWidth;
+        settings.ReimbursementFormHeightMm = formHeight;
+        settings.ReimbursementFormOffsetXmm = formOffsetX;
+        settings.ReimbursementFormOffsetYmm = formOffsetY;
+        settings.ReimbursementFormScale = formScale;
+        settings.ReimbursementFormFieldOffsets = _loadedSettings.ReimbursementFormFieldOffsets;
+        settings.ReimbursementFormBlankBackgroundPath = _loadedSettings.ReimbursementFormBlankBackgroundPath;
+        settings.ReimbursementFormBlankBackgroundRotationDegrees =
+            _loadedSettings.ReimbursementFormBlankBackgroundRotationDegrees;
+        settings.ReimbursementFormBlankBackgroundCorners =
+            _loadedSettings.ReimbursementFormBlankBackgroundCorners;
+        settings.ReimbursementFormPrintedCalibrationBackgroundPath =
+            _loadedSettings.ReimbursementFormPrintedCalibrationBackgroundPath;
+        settings.ReimbursementFormPrintedCalibrationBackgroundRotationDegrees =
+            _loadedSettings.ReimbursementFormPrintedCalibrationBackgroundRotationDegrees;
+        settings.ReimbursementFormPrintedCalibrationBackgroundCorners =
+            _loadedSettings.ReimbursementFormPrintedCalibrationBackgroundCorners;
+        settings.ReimbursementFormObservedVerticalGuidePositionsMm =
+            _loadedSettings.ReimbursementFormObservedVerticalGuidePositionsMm;
+        settings.ReimbursementFormObservedHorizontalGuidePositionsMm =
+            _loadedSettings.ReimbursementFormObservedHorizontalGuidePositionsMm;
 
         foreach (var draft in _aiProfiles)
         {

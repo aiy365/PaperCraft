@@ -392,7 +392,7 @@
                 <ColumnDefinition Width="5" />
                 <ColumnDefinition Width="*" MinWidth="520" />
                 <ColumnDefinition Width="5" />
-                <ColumnDefinition Width="440" MinWidth="390" MaxWidth="540" />
+                <ColumnDefinition Width="520" MinWidth="430" MaxWidth="680" />
             </Grid.ColumnDefinitions>
 
             <!-- 1：全高素材 -->
@@ -876,14 +876,14 @@
                           Background="#E2E8F0"
                           ResizeDirection="Columns" />
 
-            <!-- 3–4：识别在上，打印在下 -->
+            <!-- 3–4：报销出具为主，普通打印压缩到底部 -->
             <Border Grid.Column="4"
                     Background="White"
                     BorderBrush="{StaticResource BorderBrush}"
                     BorderThickness="1,0,0,0">
                 <Grid Margin="12,10">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="*" MinHeight="270" />
+                        <RowDefinition Height="*" MinHeight="430" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -896,22 +896,28 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="0.9*" />
+                                <RowDefinition Height="0.55*" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="1.1*" />
+                                <RowDefinition Height="0.7*" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="1.2*" />
+                                <RowDefinition Height="0.75*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="2.1*" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Style="{StaticResource WorkflowTitle}"
-                                       Text="3  识别与 AI" />
+                                       Text="3  报销出具" />
                             <WrapPanel Grid.Row="1" Margin="0,0,0,8">
                                 <Button x:Name="RecognizeButton"
                                         Style="{StaticResource PrimaryButton}"
                                         Content="识别并生成"
+                                        ToolTip="识别当前槽位并调用 AI；完成后自动整理到报销草稿"
                                         Click="RecognizeAndGenerate_Click" />
                                 <Button Content="仅识别" Click="RunOcrOnly_Click" />
-                                <Button Content="根据 OCR 生成" Click="GenerateFromOcr_Click" />
+                                <Button Content="仅用 OCR 整理"
+                                        ToolTip="使用当前 OCR 文本调用 AI，并自动整理到报销草稿"
+                                        Click="GenerateFromOcr_Click" />
                                 <Button Margin="0"
                                         Content="取消"
                                         Click="CancelRecognition_Click" />
@@ -968,99 +974,227 @@
                                      VerticalScrollBarVisibility="Auto"
                                      VerticalContentAlignment="Top"
                                      Text="{Binding AiOutput, UpdateSourceTrigger=LostFocus}" />
-                        </Grid>
-                    </Border>
 
-                    <ScrollViewer Grid.Row="1"
-                                  MaxHeight="390"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <TextBlock Margin="0,0,0,8"
-                                       Style="{StaticResource WorkflowTitle}"
-                                       Text="4  打印" />
-                            <Border>
-                                <StackPanel>
-                                <TextBlock Text="打印机" Style="{StaticResource SectionLabel}" />
+                            <DockPanel Grid.Row="8" Margin="0,8,0,5">
+                                <StackPanel DockPanel.Dock="Right"
+                                            Orientation="Horizontal">
+                                    <TextBlock Margin="0,0,6,0"
+                                               VerticalAlignment="Center"
+                                               FontSize="11"
+                                               Foreground="{StaticResource MutedInkBrush}"
+                                               Text="起始编号" />
+                                    <TextBox Width="58"
+                                             Margin="0,0,8,0"
+                                             Text="{Binding NextReimbursementNumber, UpdateSourceTrigger=LostFocus}" />
+                                    <Button MinHeight="26"
+                                            Padding="8,2"
+                                            Content="重新整理"
+                                            ToolTip="手动修改 OCR 或 AI 文本后，重新生成报销草稿"
+                                            Click="BuildReimbursementDraft_Click" />
+                                    <Button MinHeight="26"
+                                            Padding="8,2"
+                                            Content="删除所选"
+                                            Click="DeleteSelectedReimbursementEntry_Click" />
+                                    <Button MinHeight="26"
+                                            Margin="0"
+                                            Padding="8,2"
+                                            Content="清空"
+                                            Click="ClearReimbursementDraft_Click" />
+                                </StackPanel>
+                                <TextBlock VerticalAlignment="Center"
+                                           Text="报销草稿"
+                                           Style="{StaticResource SectionLabel}" />
+                            </DockPanel>
+                            <DataGrid x:Name="ReimbursementEntriesGrid"
+                                      Grid.Row="9"
+                                      MinHeight="160"
+                                      AutoGenerateColumns="False"
+                                      CanUserAddRows="False"
+                                      HeadersVisibility="Column"
+                                      ItemsSource="{Binding ReimbursementEntries}"
+                                      GridLinesVisibility="Horizontal"
+                                      RowHeaderWidth="0"
+                                      SelectionMode="Single">
+                            <DataGrid.Columns>
+                                    <DataGridCheckBoxColumn Header="出具"
+                                                            Width="48"
+                                                            Binding="{Binding IncludeInIssue, UpdateSourceTrigger=PropertyChanged}" />
+                                    <DataGridTextColumn Header="编号"
+                                                        Width="54"
+                                                        Binding="{Binding Number, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTextColumn Header="日期"
+                                                        Width="74"
+                                                        Binding="{Binding DateText, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTextColumn Header="费用内容"
+                                                        Width="*"
+                                                        Binding="{Binding Summary, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTextColumn Header="张数"
+                                                        Width="48"
+                                                        Binding="{Binding AttachmentCount, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTextColumn Header="金额"
+                                                        Width="64"
+                                                        Binding="{Binding Amount, UpdateSourceTrigger=LostFocus, StringFormat=0.00}" />
+                                    <DataGridTextColumn Header="来源"
+                                                        Width="128"
+                                                        Binding="{Binding SourceLabel, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTextColumn Header="状态"
+                                                        Width="60"
+                                                        IsReadOnly="True"
+                                                        Binding="{Binding StatusText}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <StackPanel Grid.Row="10" Margin="0,8,0,0">
+                                <TextBlock Text="报销单打印机"
+                                           Style="{StaticResource SectionLabel}" />
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Right"
                                                 Margin="8,0,0,0"
                                                 Orientation="Horizontal">
-                                        <Button Content="驱动设置"
-                                                ToolTip="打开 Windows 原生打印机首选项；单色打印出现粗网点时，可尝试系统半色调"
-                                                Click="OpenPrinterPreferences_Click" />
-                                        <Button Margin="0"
-                                                Content="刷新"
-                                                Click="RefreshPrinters_Click" />
+                                        <Button MinHeight="28"
+                                                Padding="8,2"
+                                                Content="校准"
+                                                ToolTip="打开报销单套打位置校准窗口"
+                                                Click="OpenReimbursementCalibration_Click" />
+                                        <Button MinHeight="28"
+                                                Margin="0"
+                                                Padding="8,2"
+                                                Content="管理"
+                                                ToolTip="打开已打印、已报销、已销账记录"
+                                                Click="OpenReimbursementManager_Click" />
                                     </StackPanel>
-                                    <ComboBox x:Name="PrinterCombo"
+                                    <ComboBox x:Name="ReimbursementPrinterCombo"
                                               Style="{StaticResource UnifiedComboBox}"
                                               ItemTemplate="{StaticResource PrinterQueueItemTemplate}"
-                                              SelectionChanged="PrinterCombo_SelectionChanged" />
+                                              SelectionChanged="ReimbursementPrinterCombo_SelectionChanged" />
                                 </DockPanel>
-                                <TextBlock x:Name="PrinterCapabilityText"
-                                           Margin="0,5,0,8"
-                                           FontSize="11"
-                                           Foreground="{StaticResource MutedInkBrush}"
-                                           TextWrapping="Wrap"
-                                           Text="正在读取驱动能力…" />
-
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="1.5*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="打印范围" Style="{StaticResource SectionLabel}" />
-                                        <ComboBox x:Name="PrintRangeCombo"
-                                                  Style="{StaticResource UnifiedComboBox}"
-                                                  SelectionChanged="PrintRangeCombo_SelectionChanged">
-                                            <ComboBoxItem Content="全部页" Tag="All" IsSelected="True" />
-                                            <ComboBoxItem Content="当前页" Tag="Current" />
-                                            <ComboBoxItem Content="自定义页码" Tag="Custom" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="份数" Style="{StaticResource SectionLabel}" />
-                                        <TextBox x:Name="CopiesText" Text="1" />
-                                    </StackPanel>
-                                </Grid>
-                                <TextBox x:Name="CustomPageRangeText"
-                                         Margin="0,8,0,0"
-                                         IsEnabled="False"
-                                         ToolTip="例如：1-3,5,8"
-                                         Text="1-1" />
-
-                                <TextBlock Margin="0,10,0,0"
-                                           Text="单双面"
-                                           Style="{StaticResource SectionLabel}" />
-                                <ComboBox x:Name="DuplexCombo"
-                                          Style="{StaticResource UnifiedComboBox}"
-                                          ItemTemplate="{StaticResource EnumItemTemplate}" />
-
-                                <CheckBox Margin="2,10,0,2"
-                                          FontWeight="SemiBold"
-                                          Content="按打印机可打印安全区排版"
-                                          ToolTip="关闭后将按整张纸定位，纸张边缘内容可能被打印机裁掉。"
-                                          IsChecked="{Binding UsePrintableSafeArea}" />
-
-                                <CheckBox x:Name="RecycleAfterPrintCheck"
-                                          Margin="2,6,0,12"
-                                          FontWeight="SemiBold"
-                                          Content="打印后将源文件移入回收站"
-                                          ToolTip="仅在整个作业成功提交 Windows 打印队列后执行；部分打印的 PDF、网络路径及不支持回收站的文件始终保留。" />
-
-                                <Button x:Name="PrintButton"
-                                        Height="44"
-                                        Margin="0"
+                                <Button x:Name="IssueReimbursementButton"
+                                        Height="38"
+                                        Margin="0,8,0,0"
                                         Style="{StaticResource PrimaryButton}"
-                                        Content="提交打印任务"
+                                        Content="打印报销单并登记"
+                                        ToolTip="提交预印报销单套打、保存证据图片并写入本地台账"
+                                        Click="IssueReimbursement_Click" />
+                                <Button x:Name="CompleteReimbursementButton"
+                                        Height="38"
+                                        Margin="0,6,0,0"
+                                        Style="{StaticResource PrimaryButton}"
+                                        Content="一键完成本次报销"
+                                        ToolTip="先打印报销单并登记，再打印当前版面并按设置处理源文件"
+                                        Click="CompleteReimbursement_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Row="1"
+                            Padding="0,8,0,0"
+                            BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="0,1,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <DockPanel>
+                                <Button x:Name="PrintButton"
+                                        DockPanel.Dock="Right"
+                                        Height="34"
+                                        MinWidth="120"
+                                        Margin="10,0,0,0"
+                                        Style="{StaticResource PrimaryButton}"
+                                        Content="打印当前版面"
                                         Click="Print_Click" />
+                                <TextBlock VerticalAlignment="Center"
+                                           Style="{StaticResource WorkflowTitle}"
+                                           Text="4  打印" />
+                            </DockPanel>
+
+                            <DockPanel Grid.Row="1" Margin="0,8,0,0">
+                                <StackPanel DockPanel.Dock="Right"
+                                            Margin="8,0,0,0"
+                                            Orientation="Horizontal">
+                                    <Button MinHeight="28"
+                                            Padding="8,2"
+                                            Content="驱动"
+                                            ToolTip="打开 Windows 原生打印机首选项；单色打印出现粗网点时，可尝试系统半色调"
+                                            Click="OpenPrinterPreferences_Click" />
+                                    <Button MinHeight="28"
+                                            Margin="0"
+                                            Padding="8,2"
+                                            Content="刷新"
+                                            Click="RefreshPrinters_Click" />
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </ScrollViewer>
+                                <ComboBox x:Name="PrinterCombo"
+                                          Style="{StaticResource UnifiedComboBox}"
+                                          ItemTemplate="{StaticResource PrinterQueueItemTemplate}"
+                                          SelectionChanged="PrinterCombo_SelectionChanged" />
+                            </DockPanel>
+
+                            <WrapPanel Grid.Row="2" Margin="0,6,0,0">
+                                <CheckBox Margin="2,0,14,0"
+                                          FontWeight="SemiBold"
+                                          Content="安全区"
+                                          ToolTip="按打印机可打印安全区排版；关闭后按整张纸定位，边缘内容可能被裁掉。"
+                                          IsChecked="{Binding UsePrintableSafeArea}" />
+                                <CheckBox x:Name="RecycleAfterPrintCheck"
+                                          Margin="0"
+                                          FontWeight="SemiBold"
+                                          Content="打印后回收源文件"
+                                          ToolTip="仅在整个作业成功提交 Windows 打印队列后执行；部分打印的 PDF、网络路径及不支持回收站的文件始终保留。" />
+                            </WrapPanel>
+
+                            <Expander Grid.Row="3"
+                                      Margin="0,4,0,0"
+                                      Header="更多打印设置"
+                                      IsExpanded="False">
+                                <StackPanel Margin="0,6,0,0">
+                                    <TextBlock x:Name="PrinterCapabilityText"
+                                               Margin="0,0,0,6"
+                                               FontSize="11"
+                                               Foreground="{StaticResource MutedInkBrush}"
+                                               TextWrapping="Wrap"
+                                               Text="正在读取驱动能力…" />
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.5*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="范围" Style="{StaticResource SectionLabel}" />
+                                            <ComboBox x:Name="PrintRangeCombo"
+                                                      Style="{StaticResource UnifiedComboBox}"
+                                                      SelectionChanged="PrintRangeCombo_SelectionChanged">
+                                                <ComboBoxItem Content="全部页" Tag="All" IsSelected="True" />
+                                                <ComboBoxItem Content="当前页" Tag="Current" />
+                                                <ComboBoxItem Content="自定义页码" Tag="Custom" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="份数" Style="{StaticResource SectionLabel}" />
+                                            <TextBox x:Name="CopiesText" Text="1" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBox x:Name="CustomPageRangeText"
+                                             Margin="0,6,0,0"
+                                             IsEnabled="False"
+                                             ToolTip="例如：1-3,5,8"
+                                             Text="1-1" />
+
+                                    <TextBlock Margin="0,8,0,0"
+                                               Text="单双面"
+                                               Style="{StaticResource SectionLabel}" />
+                                    <ComboBox x:Name="DuplexCombo"
+                                              Style="{StaticResource UnifiedComboBox}"
+                                              ItemTemplate="{StaticResource EnumItemTemplate}" />
+                                </StackPanel>
+                            </Expander>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

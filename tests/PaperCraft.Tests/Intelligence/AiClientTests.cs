@@ -287,7 +287,10 @@ public sealed class AiClientTests
         var client = new AiClient(httpClient);
         var profile = ProviderProfiles
             .VolcanoArk("ark", "endpoint")
-            with { TimeoutSeconds = 1 };
+            with
+        {
+            TimeoutSeconds = 1,
+        };
 
         await Assert.ThrowsAsync<TimeoutException>(() =>
             client.SendPromptAsync(profile, "api-key", new AiPrompt("timeout")));

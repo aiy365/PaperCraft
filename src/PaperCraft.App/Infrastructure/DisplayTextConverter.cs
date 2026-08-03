@@ -21,6 +21,7 @@ public sealed class DisplayTextConverter : IValueConverter
             Duplexing.OneSided => "单面",
             Duplexing.TwoSidedLongEdge => "双面 · 长边翻转（像书本）",
             Duplexing.TwoSidedShortEdge => "双面 · 短边翻转（像台历）",
+            ReimbursementStatus status => ReimbursementStatusRules.ToDisplayText(status),
             null => string.Empty,
             _ => value.ToString() ?? string.Empty,
         };

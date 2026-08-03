@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Printing;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,6 +17,7 @@ using PaperCraft.App.Services.Files;
 using PaperCraft.App.Services.Importing;
 using PaperCraft.App.Services.Intelligence;
 using PaperCraft.App.Services.Printing;
+using PaperCraft.App.Services.Reimbursement;
 using PaperCraft.App.Services.Rendering;
 using PaperCraft.App.Services.Settings;
 using PaperCraft.App.ViewModels;
@@ -28,6 +30,11 @@ namespace PaperCraft.App;
 
 public partial class MainWindow : Window
 {
+    private sealed record PreparedReimbursementEvidence(
+        ReimbursementEntry Entry,
+        byte[] Png,
+        string DestinationPath);
+
     private readonly MainWindowViewModel _viewModel = new();
     private readonly WpfPrinterCatalog _printerCatalog = new();
     private readonly WpfPrintTicketService _printTicketService = new();
@@ -35,6 +42,9 @@ public partial class MainWindow : Window
     private readonly SafeSourceFileService _sourceFileService = new();
     private readonly WindowsShellContextMenu _shellContextMenu = new();
     private readonly WpfPageRenderService _pageRenderer = new();
+    private readonly ReimbursementFormPrintService _reimbursementFormPrintService = new();
+    private readonly ReimbursementLedgerStore _reimbursementLedgerStore = new();
+    private readonly ReimbursementHistoryStore _reimbursementHistoryStore = new();
     private readonly PdfPageRenderer _pdfRenderer = new();
     private readonly LocalSettingsStore _settingsStore = new();
     private readonly HttpClient _httpClient = new();
@@ -681,6 +691,11 @@ public partial class MainWindow : Window
                 _settings.CustomPaperHeightMm);
             _startupPreferencesApplied = true;
         }
+
+        var ledger = await _reimbursementLedgerStore.LoadAsync(
+            _settings.ReimbursementArchiveRoot,
+            cancellationToken);
+        _viewModel.NextReimbursementNumber = ledger.NextNumber;
     }
 
     private async Task TryRestoreRecoveryAsync(CancellationToken cancellationToken)
@@ -769,6 +784,53 @@ public partial class MainWindow : Window
             changed = true;
         }
 
+        if (string.IsNullOrWhiteSpace(settings.ReimbursementArchiveRoot))
+        {
+            settings.ReimbursementArchiveRoot = @"C:\证件\纸匠报销归档";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.ReimbursementUnit))
+        {
+            settings.ReimbursementUnit = "IT";
+            changed = true;
+        }
+
+        if (!double.IsFinite(settings.ReimbursementFormWidthMm) ||
+            settings.ReimbursementFormWidthMm is < 50 or > 500)
+        {
+            settings.ReimbursementFormWidthMm = 210;
+            changed = true;
+        }
+
+        if (!double.IsFinite(settings.ReimbursementFormHeightMm) ||
+            settings.ReimbursementFormHeightMm is < 50 or > 500)
+        {
+            settings.ReimbursementFormHeightMm = 110;
+            changed = true;
+        }
+
+        if (!double.IsFinite(settings.ReimbursementFormOffsetXmm) ||
+            settings.ReimbursementFormOffsetXmm is < -100 or > 100)
+        {
+            settings.ReimbursementFormOffsetXmm = 0;
+            changed = true;
+        }
+
+        if (!double.IsFinite(settings.ReimbursementFormOffsetYmm) ||
+            settings.ReimbursementFormOffsetYmm is < -100 or > 100)
+        {
+            settings.ReimbursementFormOffsetYmm = 0;
+            changed = true;
+        }
+
+        if (!double.IsFinite(settings.ReimbursementFormScale) ||
+            settings.ReimbursementFormScale is < 0.5 or > 2)
+        {
+            settings.ReimbursementFormScale = 1;
+            changed = true;
+        }
+
         if (settings.OcrProviders.Count == 0)
         {
             settings.OcrProviders.Add(ProviderProfiles.TencentGeneralInvoiceOcr("tencent-default"));
@@ -788,7 +850,7 @@ public partial class MainWindow : Window
                 "请在设置中填写模型",
                 AiProtocol.OpenAiChatCompletions,
                 "local-openai",
-                DefaultPrompt: "请将 OCR 内容整理成清晰的报销条目，不确定的信息标记为待确认。"));
+                DefaultPrompt: MainWindowViewModel.BuiltInReimbursementPrompt));
             settings.AiProviders.Add(ProviderProfiles.VolcanoArk(
                 "volcano-ark",
                 "请在设置中填写 Endpoint ID"));
@@ -869,16 +931,21 @@ public partial class MainWindow : Window
     private void RefreshPrinters()
     {
         var selectedName = (PrinterCombo.SelectedItem as PrinterQueueInfo)?.Name;
+        var selectedReimbursementName = (ReimbursementPrinterCombo.SelectedItem as PrinterQueueInfo)?.Name;
         var result = _printerCatalog.GetPrinters();
         if (!result.IsSuccess || result.Value is null)
         {
             PrinterCombo.ItemsSource = null;
+            ReimbursementPrinterCombo.ItemsSource = null;
             PrinterCapabilityText.Text = result.Error ?? "无法枚举 Windows 打印机。";
             PrintButton.IsEnabled = false;
+            IssueReimbursementButton.IsEnabled = false;
+            CompleteReimbursementButton.IsEnabled = false;
             return;
         }
 
         PrinterCombo.ItemsSource = result.Value;
+        ReimbursementPrinterCombo.ItemsSource = result.Value;
         PrinterCombo.SelectedItem = result.Value.FirstOrDefault(printer =>
                                         string.Equals(
                                             printer.Name,
@@ -891,10 +958,34 @@ public partial class MainWindow : Window
                                             StringComparison.OrdinalIgnoreCase))
                                     ?? result.Value.FirstOrDefault(static printer => printer.IsDefault)
                                     ?? result.Value.FirstOrDefault();
+        ReimbursementPrinterCombo.SelectedItem = result.Value.FirstOrDefault(printer =>
+                                                    string.Equals(
+                                                        printer.Name,
+                                                        selectedReimbursementName,
+                                                        StringComparison.OrdinalIgnoreCase))
+                                                ?? result.Value.FirstOrDefault(printer =>
+                                                    string.Equals(
+                                                        printer.Name,
+                                                        _settings.LastReimbursementPrinterName,
+                                                        StringComparison.OrdinalIgnoreCase))
+                                                ?? PrinterCombo.SelectedItem
+                                                ?? result.Value.FirstOrDefault(static printer => printer.IsDefault)
+                                                ?? result.Value.FirstOrDefault();
         PrintButton.IsEnabled = result.Value.Count > 0;
+        IssueReimbursementButton.IsEnabled = result.Value.Count > 0;
+        CompleteReimbursementButton.IsEnabled = result.Value.Count > 0;
         if (result.Value.Count == 0)
         {
             PrinterCapabilityText.Text = "Windows 没有已安装的打印机。";
+        }
+    }
+
+    private void ReimbursementPrinterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ReimbursementPrinterCombo.SelectedItem is PrinterQueueInfo printer)
+        {
+            _settings.LastReimbursementPrinterName = printer.Name;
+            _viewModel.StatusMessage = $"报销单打印机：{printer.Name}";
         }
     }
 
@@ -905,6 +996,7 @@ public partial class MainWindow : Window
             _printerCapabilities = null;
             DuplexCombo.ItemsSource = null;
             PrintButton.IsEnabled = false;
+            CompleteReimbursementButton.IsEnabled = false;
             return;
         }
 
@@ -1042,29 +1134,216 @@ public partial class MainWindow : Window
             (PrintRangeCombo.SelectedItem as ComboBoxItem)?.Tag as string == "Custom";
     }
 
-    private async void Print_Click(object sender, RoutedEventArgs e)
+    private async void IssueReimbursement_Click(object sender, RoutedEventArgs e) =>
+        await IssueReimbursementAsync();
+
+    private async void CompleteReimbursement_Click(object sender, RoutedEventArgs e)
     {
         if (_isBusy)
         {
             return;
         }
 
+        var reimbursementIssued = await IssueReimbursementAsync();
+        if (!reimbursementIssued)
+        {
+            return;
+        }
+
+        var layoutPrinted = await PrintCurrentLayoutAsync(recycleAfterSubmit: true);
+        if (!layoutPrinted)
+        {
+            ShowInformation(
+                "报销单已经打印并登记；当前版面尚未提交。可直接点击“打印当前版面”重试，避免重复出具报销单。",
+                "本次报销部分完成");
+        }
+    }
+
+    private async Task<bool> IssueReimbursementAsync()
+    {
+        if (_isBusy)
+        {
+            return false;
+        }
+
+        if (ReimbursementPrinterCombo.SelectedItem is not PrinterQueueInfo printer)
+        {
+            ShowInformation("请先选择报销单打印机。", "报销单出具");
+            return false;
+        }
+
+        var entries = _viewModel.GetReimbursementDraftEntries()
+            .Where(static entry => entry.Status == ReimbursementStatus.Draft)
+            .ToArray();
+        if (entries.Length == 0)
+        {
+            ShowInformation("请先生成或填写报销草稿。", "报销单出具");
+            return false;
+        }
+
+        var duplicateNumber = entries
+            .GroupBy(static entry => entry.Number)
+            .FirstOrDefault(static group => group.Count() > 1)
+            ?.Key;
+        if (duplicateNumber is not null)
+        {
+            ShowError($"报销编号 {duplicateNumber} 重复。", "报销草稿无效");
+            return false;
+        }
+
+        if (entries.Any(static entry => entry.Amount <= 0))
+        {
+            ShowError("报销金额必须大于 0。", "报销草稿无效");
+            return false;
+        }
+
+        ReimbursementLedger ledger;
+        HistoricalReimbursementIndex importedHistory;
+        try
+        {
+            ledger = await _reimbursementLedgerStore.LoadAsync(_settings.ReimbursementArchiveRoot);
+            importedHistory = await _reimbursementHistoryStore.LoadAsync(_settings.ReimbursementArchiveRoot);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            ShowError(
+                $"无法读取报销台账，已阻止出具以避免重复报销风险。\n\n{exception.Message}",
+                "报销查重失败");
+            return false;
+        }
+
+        var duplicateMatches = ReimbursementDuplicateDetector.FindMatches(
+            entries,
+            ledger.Entries,
+            importedHistory.Records,
+            includeLowRisk: true);
+        var blockingDuplicates = duplicateMatches
+            .Where(static match => match.IsBlocking)
+            .ToArray();
+        if (blockingDuplicates.Length > 0)
+        {
+            ShowError(
+                BuildReimbursementDuplicateMessage(
+                    blockingDuplicates,
+                    "发现可能重复报销，已阻止出具。"),
+                "发现重复报销");
+            return false;
+        }
+
+        var lowRiskDuplicates = duplicateMatches
+            .Where(static match => !match.IsBlocking)
+            .ToArray();
+        if (lowRiskDuplicates.Length > 0)
+        {
+            _viewModel.StatusMessage =
+                $"查重提示：{lowRiskDuplicates.Length} 条记录日期和金额相同，请人工核对后继续。";
+        }
+
+        var timestamp = DateTimeOffset.Now;
+        var batchId = ReimbursementBatch.CreateBatchId(timestamp);
+        var evidence = Array.Empty<PreparedReimbursementEvidence>();
+        var submitted = false;
+
+        await RunUiOperationAsync(
+            async token =>
+            {
+                _viewModel.StatusMessage = "正在准备报销证据归档图片…";
+                evidence = await PrepareReimbursementEvidenceAsync(
+                    entries,
+                    _settings.ReimbursementArchiveRoot,
+                    timestamp,
+                    token);
+
+                var fingerprintedEntries = evidence
+                    .Select(static item => item.Entry)
+                    .ToArray();
+                var finalDuplicateMatches = ReimbursementDuplicateDetector.FindMatches(
+                        fingerprintedEntries,
+                        ledger.Entries,
+                        importedHistory.Records,
+                        includeLowRisk: false)
+                    .Where(static match => match.IsBlocking)
+                    .ToArray();
+                if (finalDuplicateMatches.Length > 0)
+                {
+                    throw new InvalidOperationException(BuildReimbursementDuplicateMessage(
+                        finalDuplicateMatches,
+                        "证据归档图查重发现重复记录，任务未提交。"));
+                }
+
+                _viewModel.StatusMessage = "正在向 Windows 队列提交报销单套打任务…";
+                var result = await _reimbursementFormPrintService.SubmitAsync(
+                    printer.Name,
+                    fingerprintedEntries,
+                    _settings,
+                    timestamp,
+                    token);
+                if (!result.IsSubmittedToQueue)
+                {
+                    throw new InvalidOperationException(result.Message);
+                }
+
+                submitted = true;
+                _viewModel.StatusMessage = "报销单已提交 Windows 队列，正在写入归档与台账…";
+                Directory.CreateDirectory(_settings.ReimbursementArchiveRoot);
+                var printedEntries = new List<ReimbursementEntry>(evidence.Length);
+                foreach (var item in evidence)
+                {
+                    await File.WriteAllBytesAsync(item.DestinationPath, item.Png, token);
+                    printedEntries.Add(item.Entry.MarkPrinted(
+                        batchId,
+                        item.DestinationPath,
+                        timestamp));
+                }
+
+                ledger = ledger.AddPrintedEntries(printedEntries);
+                await _reimbursementLedgerStore.SaveAsync(
+                    _settings.ReimbursementArchiveRoot,
+                    ledger,
+                    token);
+                _viewModel.MarkReimbursementDraftsPrinted(
+                    printedEntries.ToDictionary(static entry => entry.Id));
+                _viewModel.NextReimbursementNumber = ledger.NextNumber;
+                _settings.LastReimbursementPrinterName = printer.Name;
+                _viewModel.StatusMessage =
+                    $"报销单出具完成：1 张报销单 · {printedEntries.Count} 项费用 · 批次 {batchId}";
+            },
+            "报销单出具失败");
+
+        if (submitted)
+        {
+            await PersistUiPreferencesAsync();
+        }
+
+        return submitted;
+    }
+
+    private async void Print_Click(object sender, RoutedEventArgs e) =>
+        await PrintCurrentLayoutAsync(recycleAfterSubmit: true);
+
+    private async Task<bool> PrintCurrentLayoutAsync(bool recycleAfterSubmit)
+    {
+        if (_isBusy)
+        {
+            return false;
+        }
+
         if (PrinterCombo.SelectedItem is not PrinterQueueInfo printer)
         {
             ShowInformation("请先选择打印机。", "打印");
-            return;
+            return false;
         }
 
         if (!TryResolveSelectedPages(out var pageNumbers, out var rangeError))
         {
             ShowError(rangeError, "打印范围无效");
-            return;
+            return false;
         }
 
         if (!int.TryParse(CopiesText.Text, out var copies) || copies is < 1 or > 999)
         {
             ShowError("份数必须是 1 到 999 之间的整数。", "打印设置无效");
-            return;
+            return false;
         }
 
         PageSetup setup;
@@ -1076,7 +1355,7 @@ public partial class MainWindow : Window
             exception is InvalidOperationException or ArgumentException)
         {
             ShowError(exception.Message, "当前版式无效");
-            return;
+            return false;
         }
 
         var ticketRequest = BuildTicketRequest(setup, copies);
@@ -1086,7 +1365,7 @@ public partial class MainWindow : Window
             ShowError(
                 ticketResult.Error ?? "打印机驱动拒绝了当前设置。",
                 "无法提交打印任务");
-            return;
+            return false;
         }
 
         var exactCapabilities = _printerCatalog.GetCapabilities(printer.Name, ticketResult.Ticket);
@@ -1095,7 +1374,7 @@ public partial class MainWindow : Window
             ShowError(
                 exactCapabilities.Error ?? "驱动没有返回当前票据的可打印区域。",
                 "无法验证打印票据");
-            return;
+            return false;
         }
 
         var selectedResolution = PrintQualitySelector.SelectHighestResolution(
@@ -1115,7 +1394,7 @@ public partial class MainWindow : Window
                 ShowError(
                     ticketResult.Error ?? "打印机驱动拒绝了最高质量设置。",
                     "无法启用高质量打印");
-                return;
+                return false;
             }
 
             exactCapabilities = _printerCatalog.GetCapabilities(
@@ -1126,7 +1405,7 @@ public partial class MainWindow : Window
                 ShowError(
                     exactCapabilities.Error ?? "驱动没有返回高质量票据的可打印区域。",
                     "无法验证高质量打印票据");
-                return;
+                return false;
             }
         }
 
@@ -1135,7 +1414,7 @@ public partial class MainWindow : Window
             ShowError(
                 _viewModel.StatusMessage,
                 "当前版式不适合打印机可打印区域");
-            return;
+            return false;
         }
 
         setup = _viewModel.CurrentPageSetup;
@@ -1148,7 +1427,7 @@ public partial class MainWindow : Window
             ShowError(
                 "所选范围内没有可打印内容（空白页不会输出）。",
                 "打印");
-            return;
+            return false;
         }
 
         var pageSize = new Size(
@@ -1227,12 +1506,17 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!submitted || RecycleAfterPrintCheck.IsChecked != true)
+        if (!submitted)
         {
-            return;
+            return false;
         }
 
-        RecycleEligibleSources(manifest, pageNumbers);
+        if (recycleAfterSubmit && RecycleAfterPrintCheck.IsChecked == true)
+        {
+            RecycleEligibleSources(manifest, pageNumbers);
+        }
+
+        return true;
     }
 
     private PrintTicketRequest BuildTicketRequest(PageSetup setup, int copies)
@@ -1264,6 +1548,94 @@ public partial class MainWindow : Window
                 CustomPaperHeight = UnitConversion.MillimetersToDip(setup.Paper.PortraitSize.Height),
             },
         };
+    }
+
+    private async Task<PreparedReimbursementEvidence[]> PrepareReimbursementEvidenceAsync(
+        IReadOnlyList<ReimbursementEntry> entries,
+        string archiveRoot,
+        DateTimeOffset timestamp,
+        CancellationToken cancellationToken)
+    {
+        var manifest = _viewModel.CreateManifest();
+        var result = new List<PreparedReimbursementEvidence>(entries.Count);
+        foreach (var entry in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (page, slot) = ResolveReimbursementSource(manifest, entry);
+            if (slot.AssetId is not { } assetId)
+            {
+                throw new InvalidOperationException(
+                    $"报销编号 {entry.Number} 的来源槽位没有图片。");
+            }
+
+            var workingAsset = _viewModel.FindWorkingAsset(assetId)
+                ?? throw new InvalidOperationException(
+                    $"报销编号 {entry.Number} 找不到来源素材缓存。");
+            var bitmap = await LoadWorkingAssetBitmapAsync(
+                workingAsset,
+                pdfWidth: 2600,
+                cancellationToken);
+            var png = _pageRenderer.RenderSlotPng(
+                manifest.PageSetup,
+                page,
+                slot.Index,
+                manifest.DefaultFitMode,
+                new Dictionary<Guid, BitmapSource> { [assetId] = bitmap },
+                outputDpi: 300);
+            var fileName = ReimbursementFileName.CreateEvidenceFileName(
+                entry,
+                timestamp,
+                ".png");
+            var destinationPath = ReimbursementFileName.GetUniquePath(archiveRoot, fileName);
+            var evidenceImageHash = Convert
+                .ToHexString(SHA256.HashData(png))
+                .ToLowerInvariant();
+            result.Add(new PreparedReimbursementEvidence(
+                ReimbursementDuplicateFingerprint.EnsureFingerprint(entry with
+                {
+                    SourceAssetId = assetId,
+                    EvidenceImageHash = evidenceImageHash,
+                    DuplicateKey = null,
+                }),
+                png,
+                destinationPath));
+        }
+
+        return result.ToArray();
+    }
+
+    private static (ProjectPage Page, PageSlot Slot) ResolveReimbursementSource(
+        ProjectManifest manifest,
+        ReimbursementEntry entry)
+    {
+        var pageNumber = entry.SourcePageNumber;
+        var slotNumber = entry.SourceSlotNumber;
+        if ((pageNumber is null || slotNumber is null) &&
+            ReimbursementDraftParser.TryParseSource(
+                entry.SourceLabel,
+                out var parsedPageNumber,
+                out var parsedSlotNumber))
+        {
+            pageNumber = parsedPageNumber;
+            slotNumber = parsedSlotNumber;
+        }
+
+        if (pageNumber is null || slotNumber is null)
+        {
+            throw new InvalidOperationException(
+                $"报销编号 {entry.Number} 缺少来源槽位，请在来源中保留“第 X 页 · 槽位 Y”。");
+        }
+
+        var page = manifest.Pages.FirstOrDefault(candidate => candidate.Number == pageNumber.Value)
+            ?? throw new InvalidOperationException(
+                $"报销编号 {entry.Number} 的来源页 {pageNumber} 不存在。");
+        if (slotNumber.Value > page.Slots.Count)
+        {
+            throw new InvalidOperationException(
+                $"报销编号 {entry.Number} 的来源槽位 {slotNumber} 不存在。");
+        }
+
+        return (page, page.Slots[slotNumber.Value - 1]);
     }
 
     private static Rect GetPaginatorPrintableArea(
@@ -1466,7 +1838,7 @@ public partial class MainWindow : Window
             async token =>
             {
                 await RunOcrAsync(token);
-                await GenerateAiAsync(token);
+                await GenerateAiAndCreateDraftAsync(token);
             },
             "识别或生成失败");
     }
@@ -1478,7 +1850,7 @@ public partial class MainWindow : Window
 
     private async void GenerateFromOcr_Click(object sender, RoutedEventArgs e)
     {
-        await RunUiOperationAsync(GenerateAiAsync, "AI 生成失败");
+        await RunUiOperationAsync(GenerateAiAndCreateDraftAsync, "AI 生成失败");
     }
 
     private void CancelRecognition_Click(object sender, RoutedEventArgs e) =>
@@ -1690,6 +2062,13 @@ public partial class MainWindow : Window
               $"Token {result.Tokens.TotalTokens}";
     }
 
+    private async Task GenerateAiAndCreateDraftAsync(CancellationToken cancellationToken)
+    {
+        await GenerateAiAsync(cancellationToken);
+        _viewModel.CreateReimbursementDraftsFromIntelligenceText();
+        await WarnReimbursementDraftDuplicatesAsync();
+    }
+
     private void CopyAiOutput_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_viewModel.AiOutput))
@@ -1707,6 +2086,105 @@ public partial class MainWindow : Window
             or InvalidOperationException)
         {
             ShowError(exception.Message, "复制失败");
+        }
+    }
+
+    private async void BuildReimbursementDraft_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.CreateReimbursementDraftsFromIntelligenceText();
+        await WarnReimbursementDraftDuplicatesAsync();
+    }
+
+    private void ClearReimbursementDraft_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.ClearReimbursementDrafts();
+
+    private void DeleteSelectedReimbursementEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReimbursementEntriesGrid.SelectedItem is not ReimbursementEntryItemViewModel item)
+        {
+            _viewModel.StatusMessage = "请先选择要删除的报销草稿。";
+            return;
+        }
+
+        _viewModel.RemoveReimbursementEntry(item.Id);
+    }
+
+    private async Task WarnReimbursementDraftDuplicatesAsync()
+    {
+        var entries = _viewModel.GetReimbursementDraftEntries()
+            .Where(static entry => entry.Status == ReimbursementStatus.Draft)
+            .ToArray();
+        if (entries.Length == 0)
+        {
+            return;
+        }
+
+        ReimbursementLedger ledger;
+        HistoricalReimbursementIndex importedHistory;
+        try
+        {
+            ledger = await _reimbursementLedgerStore.LoadAsync(_settings.ReimbursementArchiveRoot);
+            importedHistory = await _reimbursementHistoryStore.LoadAsync(_settings.ReimbursementArchiveRoot);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            _viewModel.StatusMessage =
+                $"报销查重暂不可用：{DiagnosticRedactor.Redact(exception.Message)}";
+            return;
+        }
+
+        var matches = ReimbursementDuplicateDetector.FindMatches(
+            entries,
+            ledger.Entries,
+            importedHistory.Records,
+            includeLowRisk: true);
+        var blockingMatches = matches
+            .Where(static match => match.IsBlocking)
+            .ToArray();
+        if (blockingMatches.Length > 0)
+        {
+            ShowInformation(
+                BuildReimbursementDuplicateMessage(
+                    blockingMatches,
+                    "发现可能重复报销。草稿已保留；出具时会阻止这些条目。"),
+                "报销查重提示");
+            return;
+        }
+
+        if (matches.Count > 0)
+        {
+            _viewModel.StatusMessage =
+                $"查重提示：{matches.Count} 条记录日期和金额相同，请人工核对。";
+        }
+    }
+
+    private void OpenReimbursementManager_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new ReimbursementManagerWindow(
+            _settingsStore,
+            _reimbursementLedgerStore)
+        {
+            Owner = this,
+        };
+        window.ShowDialog();
+    }
+
+    private async void OpenReimbursementCalibration_Click(object sender, RoutedEventArgs e)
+    {
+        var preferredPrinterName = ReimbursementPrinterCombo.SelectedItem is PrinterQueueInfo printer
+            ? printer.Name
+            : _settings.LastReimbursementPrinterName;
+        var window = new ReimbursementCalibrationWindow(
+            _settingsStore,
+            preferredPrinterName)
+        {
+            Owner = this,
+        };
+        window.ShowDialog();
+        if (window.WasSaved)
+        {
+            await RunUiOperationAsync(LoadSettingsAsync, "刷新套打校准设置失败");
+            _viewModel.StatusMessage = "报销单套打校准已更新。";
         }
     }
 
@@ -2018,6 +2496,9 @@ public partial class MainWindow : Window
             latest.LastPrinterName =
                 (PrinterCombo.SelectedItem as PrinterQueueInfo)?.Name
                 ?? latest.LastPrinterName;
+            latest.LastReimbursementPrinterName =
+                (ReimbursementPrinterCombo.SelectedItem as PrinterQueueInfo)?.Name
+                ?? latest.LastReimbursementPrinterName;
             latest.LastGridRows = _viewModel.Rows;
             latest.LastGridColumns = _viewModel.Columns;
             await _settingsStore.SaveAsync(latest);
@@ -2078,6 +2559,10 @@ public partial class MainWindow : Window
         RecognizeButton.IsEnabled = !busy;
         SaveDefaultPromptButton.IsEnabled = !busy;
         PrintButton.IsEnabled = !busy && PrinterCombo.SelectedItem is not null;
+        IssueReimbursementButton.IsEnabled = !busy && ReimbursementPrinterCombo.SelectedItem is not null;
+        CompleteReimbursementButton.IsEnabled = !busy &&
+                                                 PrinterCombo.SelectedItem is not null &&
+                                                 ReimbursementPrinterCombo.SelectedItem is not null;
     }
 
     private static string CreatePrintCacheDirectory()
@@ -2160,6 +2645,71 @@ public partial class MainWindow : Window
             .ToArray())
             .Trim();
         return string.IsNullOrWhiteSpace(sanitized) ? "未命名工程" : sanitized;
+    }
+
+    private static string BuildReimbursementDuplicateMessage(
+        IReadOnlyCollection<ReimbursementDuplicateMatch> matches,
+        string heading)
+    {
+        var lines = new List<string> { heading };
+        foreach (var match in matches.Take(5))
+        {
+            lines.Add(string.Empty);
+            lines.Add($"{DisplayDuplicateSeverity(match.Severity)}：{match.Reason}");
+            lines.Add(
+                $"当前：编号 {match.Candidate.Number} / {DisplayReimbursementEntryCompact(match.Candidate)}");
+            if (match.IsSameBatch)
+            {
+                lines.Add($"同批：编号 {match.Existing.Number} / {DisplayReimbursementEntryCompact(match.Existing)}");
+            }
+            else if (match.Existing.IsHistorical)
+            {
+                lines.Add($"旧台账：{DisplayReimbursementEntryCompact(match.Existing)}");
+            }
+            else
+            {
+                var status = match.Existing.Status is { } value
+                    ? ReimbursementStatusRules.ToDisplayText(value)
+                    : "历史记录";
+                lines.Add($"历史：编号 {match.Existing.Number} / {status} / {DisplayReimbursementEntryCompact(match.Existing)}");
+            }
+            if (!match.IsSameBatch &&
+                !string.IsNullOrWhiteSpace(match.Existing.ArchivedEvidencePath))
+            {
+                lines.Add($"归档：{match.Existing.ArchivedEvidencePath}");
+            }
+        }
+
+        if (matches.Count > 5)
+        {
+            lines.Add(string.Empty);
+            lines.Add($"其余 {matches.Count - 5} 条已省略。");
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string DisplayDuplicateSeverity(ReimbursementDuplicateSeverity severity) =>
+        severity switch
+        {
+            ReimbursementDuplicateSeverity.Confirmed => "确定重复",
+            ReimbursementDuplicateSeverity.High => "高度疑似",
+            ReimbursementDuplicateSeverity.Low => "低风险提示",
+            _ => "疑似重复",
+        };
+
+    private static string DisplayReimbursementEntryCompact(ReimbursementEntry entry)
+    {
+        var date = string.IsNullOrWhiteSpace(entry.DateText) ? "日期待确认" : entry.DateText;
+        var source = string.IsNullOrWhiteSpace(entry.SourceLabel) ? "来源待确认" : entry.SourceLabel;
+        return $"{date} / {entry.Amount:0.00} / {entry.Summary} / {source}";
+    }
+
+    private static string DisplayReimbursementEntryCompact(ReimbursementDuplicateReference entry)
+    {
+        var date = string.IsNullOrWhiteSpace(entry.DateText) ? "日期待确认" : entry.DateText;
+        var source = string.IsNullOrWhiteSpace(entry.SourceLabel) ? "来源待确认" : entry.SourceLabel;
+        return $"{date} / {entry.Amount:0.00} / {entry.Summary} / {source}";
     }
 
     private void ShowError(string message, string title) =>

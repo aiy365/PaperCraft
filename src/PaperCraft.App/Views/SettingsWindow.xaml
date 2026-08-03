@@ -129,6 +129,138 @@
                 </Grid>
             </TabItem>
 
+            <TabItem Header="报销">
+                <Grid Margin="12">
+                    <Border MaxWidth="760"
+                            Padding="22"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Background="{StaticResource SettingsPanelBrush}"
+                            BorderBrush="{StaticResource SettingsBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="128" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="52" />
+                                <ColumnDefinition Width="128" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.ColumnSpan="6"
+                                       Style="{StaticResource SectionTitleStyle}"
+                                       Text="报销出具" />
+
+                            <TextBlock Grid.Row="1"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="归档目录" />
+                            <TextBox x:Name="ReimbursementArchiveRootBox"
+                                     Grid.Row="1"
+                                     Grid.Column="1"
+                                     Grid.ColumnSpan="5"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="C:\证件\纸匠报销归档" />
+
+                            <TextBlock Grid.Row="2"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="报销单位" />
+                            <TextBox x:Name="ReimbursementUnitBox"
+                                     Grid.Row="2"
+                                     Grid.Column="1"
+                                     Grid.ColumnSpan="5"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="IT" />
+
+                            <TextBlock Grid.Row="3"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="套打宽度" />
+                            <TextBox x:Name="ReimbursementFormWidthBox"
+                                     Grid.Row="3"
+                                     Grid.Column="1"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="210" />
+                            <TextBlock Grid.Row="3"
+                                       Grid.Column="2"
+                                       Margin="8,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="mm" />
+                            <TextBlock Grid.Row="3"
+                                       Grid.Column="3"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="套打高度" />
+                            <TextBox x:Name="ReimbursementFormHeightBox"
+                                     Grid.Row="3"
+                                     Grid.Column="4"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="110" />
+                            <TextBlock Grid.Row="3"
+                                       Grid.Column="5"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="mm" />
+
+                            <TextBlock Grid.Row="4"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="横向偏移" />
+                            <TextBox x:Name="ReimbursementFormOffsetXBox"
+                                     Grid.Row="4"
+                                     Grid.Column="1"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="0" />
+                            <TextBlock Grid.Row="4"
+                                       Grid.Column="2"
+                                       Margin="8,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="mm" />
+                            <TextBlock Grid.Row="4"
+                                       Grid.Column="3"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="纵向偏移" />
+                            <TextBox x:Name="ReimbursementFormOffsetYBox"
+                                     Grid.Row="4"
+                                     Grid.Column="4"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="0" />
+                            <TextBlock Grid.Row="4"
+                                       Grid.Column="5"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="mm" />
+
+                            <TextBlock Grid.Row="5"
+                                       Style="{StaticResource FieldLabelStyle}"
+                                       Text="整体缩放" />
+                            <TextBox x:Name="ReimbursementFormScaleBox"
+                                     Grid.Row="5"
+                                     Grid.Column="1"
+                                     Style="{StaticResource FieldEditorStyle}"
+                                     Text="1" />
+                            <TextBlock Grid.Row="5"
+                                       Grid.Column="2"
+                                       Grid.ColumnSpan="4"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="建议先保持 1；实际套打偏位时只调偏移，尺寸比例不准再调缩放。" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
             <TabItem Header="AI 配置">
                 <Grid Margin="10">
                     <Grid.ColumnDefinitions>
