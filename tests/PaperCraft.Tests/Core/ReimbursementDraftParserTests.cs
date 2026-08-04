@@ -5,6 +5,46 @@ namespace PaperCraft.Tests.Core;
 public sealed class ReimbursementDraftParserTests
 {
     [Fact]
+    public void Parse_UsesJsonContractWithoutConfusingAttachmentCountAndAmount()
+    {
+        const string text = """
+            [
+              {
+                "date": "260730",
+                "summary": "小耳朵12V2A电源适配器",
+                "amount": 16.50,
+                "source": "第 1 页 · 槽位 1",
+                "attachments": 1
+              }
+            ]
+            """;
+
+        var entry = Assert.Single(ReimbursementDraftParser.Parse(text, startingNumber: 18));
+
+        Assert.Equal(18, entry.Number);
+        Assert.Equal("260730", entry.DateText);
+        Assert.Equal("小耳朵12V2A电源适配器", entry.Summary);
+        Assert.Equal(16.50m, entry.Amount);
+        Assert.Equal(1, entry.AttachmentCount);
+        Assert.Equal(1, entry.SourcePageNumber);
+        Assert.Equal(1, entry.SourceSlotNumber);
+    }
+
+    [Fact]
+    public void Parse_RepairsLegacyLooseLineAndDoesNotUseSlotNumberAsAmount()
+    {
+        const string text = "[260730 小耳朵12V2A电源适配器 16.50 第 1 页 · 槽位 1]";
+
+        var entry = Assert.Single(ReimbursementDraftParser.Parse(text, startingNumber: 19));
+
+        Assert.Equal("260730", entry.DateText);
+        Assert.Equal("小耳朵12V2A电源适配器", entry.Summary);
+        Assert.Equal(16.50m, entry.Amount);
+        Assert.Equal(1, entry.SourcePageNumber);
+        Assert.Equal(1, entry.SourceSlotNumber);
+    }
+
+    [Fact]
     public void Parse_UsesCurrentFourColumnExpenseFormatAndDefaultsAttachmentCount()
     {
         const string text = "260725\tChatGPT Plus成品号\t16.23\t第 2 页 · 槽位 1";

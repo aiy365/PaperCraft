@@ -60,6 +60,7 @@ public sealed class ReimbursementFormRenderService
 
     public static readonly IReadOnlyList<ReimbursementFormFieldDefinition> CapitalAmountFields =
     [
+        new("capital.shiwan", "拾万", 32.5, 94.5, 7),
         new("capital.wan", "万", 43.0, 94.5, 7),
         new("capital.qian", "仟", 53.5, 94.5, 7),
         new("capital.bai", "佰", 64.0, 94.5, 7),
@@ -96,9 +97,9 @@ public sealed class ReimbursementFormRenderService
 
         DrawTextField(context, calibration, FormNumberFieldKey, CreateFormNumber(formPage), 8, 22.8, 10.5, maxWidthMm: 58);
         DrawTextField(context, calibration, UnitFieldKey, formPage.ReimbursementUnit, 17, 22.8, 10.5, maxWidthMm: 55);
-        DrawTextField(context, calibration, YearFieldKey, formPage.IssueDate.Year.ToString(CultureInfo.InvariantCulture), 102, 22.4, 10);
-        DrawTextField(context, calibration, MonthFieldKey, formPage.IssueDate.Month.ToString(CultureInfo.InvariantCulture), 116, 22.4, 10);
-        DrawTextField(context, calibration, DayFieldKey, formPage.IssueDate.Day.ToString(CultureInfo.InvariantCulture), 129, 22.4, 10);
+        DrawTextField(context, calibration, YearFieldKey, formPage.IssueDate.Year.ToString(CultureInfo.InvariantCulture), 102, 22.4, 12);
+        DrawTextField(context, calibration, MonthFieldKey, formPage.IssueDate.Month.ToString(CultureInfo.InvariantCulture), 116, 22.4, 12);
+        DrawTextField(context, calibration, DayFieldKey, formPage.IssueDate.Day.ToString(CultureInfo.InvariantCulture), 129, 22.4, 12);
         DrawTextField(
             context,
             calibration,
@@ -116,7 +117,7 @@ public sealed class ReimbursementFormRenderService
         {
             var entry = formPage.Entries[index];
             var y = 34.9 + (index * 9.8);
-            DrawTextField(context, calibration, ExpenseContentFieldKey(index), entry.Summary, 31, y, 10.5, maxWidthMm: 48);
+            DrawTextField(context, calibration, ExpenseContentFieldKey(index), entry.Summary, 31, y, 11, maxWidthMm: 54);
             DrawTextField(
                 context,
                 calibration,
@@ -183,9 +184,9 @@ public sealed class ReimbursementFormRenderService
         {
             new(FormNumberFieldKey, "左上角编号", 8, 22.8, 58),
             new(UnitFieldKey, "报销单位", 17, 22.8, 55),
-            new(YearFieldKey, "日期·年", 102, 22.4, 10),
-            new(MonthFieldKey, "日期·月", 116, 22.4, 8),
-            new(DayFieldKey, "日期·日", 129, 22.4, 8),
+            new(YearFieldKey, "日期·年", 102, 22.4, 12),
+            new(MonthFieldKey, "日期·月", 116, 22.4, 10),
+            new(DayFieldKey, "日期·日", 129, 22.4, 10),
             new(AttachmentPageCountFieldKey, "附件页数", 188, 23.4, 9),
         };
         for (var index = 0; index < MaximumEntriesPerForm; index++)
@@ -196,7 +197,7 @@ public sealed class ReimbursementFormRenderService
                 $"第 {index + 1} 行·费用内容",
                 31,
                 y,
-                48));
+                54));
             fields.Add(new ReimbursementFormFieldDefinition(
                 RowAttachmentCountFieldKey(index),
                 $"第 {index + 1} 行·张数",
@@ -445,13 +446,15 @@ public sealed class ReimbursementFormRenderService
         }
     }
 
-    private static string[] FormatCapitalAmountDigits(decimal amount)
+    public static IReadOnlyList<string> FormatCapitalAmountDigits(decimal amount)
     {
         var rounded = decimal.Round(Math.Abs(amount), 2, MidpointRounding.AwayFromZero);
-        var integer = (int)Math.Min(99_999, decimal.Truncate(rounded));
-        var cents = (int)((rounded - integer) * 100);
+        var capped = Math.Min(999_999.99m, rounded);
+        var integer = (int)decimal.Truncate(capped);
+        var cents = (int)((capped - integer) * 100);
         var values = new[]
         {
+            integer / 100_000 % 10,
             integer / 10_000 % 10,
             integer / 1_000 % 10,
             integer / 100 % 10,
@@ -461,16 +464,17 @@ public sealed class ReimbursementFormRenderService
             cents % 10,
         };
         var result = new string[CapitalAmountFields.Count];
-        var firstIntegerIndex = Array.FindIndex(values, 0, 5, static digit => digit > 0);
-        for (var index = 0; index < 5; index++)
+        const int integerFieldCount = 6;
+        var firstIntegerIndex = Array.FindIndex(values, 0, integerFieldCount, static digit => digit > 0);
+        for (var index = 0; index < integerFieldCount; index++)
         {
             result[index] = firstIntegerIndex < 0 || index < firstIntegerIndex
-                ? string.Empty
+                ? "ⓧ"
                 : ChineseDigit(values[index]);
         }
 
-        result[5] = values[5] == 0 ? string.Empty : ChineseDigit(values[5]);
-        result[6] = values[6] == 0 ? string.Empty : ChineseDigit(values[6]);
+        result[6] = ChineseDigit(values[6]);
+        result[7] = ChineseDigit(values[7]);
         return result;
     }
 

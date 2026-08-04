@@ -235,24 +235,11 @@
                             <TextBlock Margin="0,4,0,8"
                                        Foreground="#64748B"
                                        TextWrapping="Wrap"
-                                       Text="先保存，再打印一张已校正格网；复核格只用于肉眼确认，不再导入计算。" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button Padding="10,5"
-                                        Background="#0F766E"
-                                        Foreground="White"
-                                        Content="保存校准"
-                                        Click="Save_Click" />
-                                <Button x:Name="PrintVerificationButton"
-                                        Grid.Column="2"
-                                        Padding="10,5"
-                                        Content="打印复核格"
-                                        Click="PrintVerification_Click" />
-                            </Grid>
+                                       Text="保存全部校准后，可打印一张已校正格网肉眼复核；复核格不再导入计算。" />
+                            <Button x:Name="PrintVerificationButton"
+                                    Padding="10,5"
+                                    Content="打印复核格"
+                                    Click="PrintVerification_Click" />
                         </StackPanel>
                     </Border>
 
@@ -380,15 +367,25 @@
         <DockPanel Grid.Row="1"
                    Grid.ColumnSpan="3"
                    Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Right"
+                        Orientation="Horizontal">
+                <Button MinWidth="118"
+                        Padding="12,5"
+                        Background="#0F766E"
+                        BorderBrush="#0F766E"
+                        Foreground="White"
+                        Content="保存全部校准"
+                        Click="Save_Click" />
+                <Button Margin="8,0,0,0"
+                        MinWidth="90"
+                        Padding="12,5"
+                        Content="关闭"
+                        Click="Close_Click" />
+            </StackPanel>
             <TextBlock x:Name="StatusText"
                        VerticalAlignment="Center"
                        Foreground="#64748B"
                        Text="正在加载校准设置…" />
-            <Button DockPanel.Dock="Right"
-                    MinWidth="90"
-                    Padding="12,5"
-                    Content="关闭"
-                    Click="Close_Click" />
         </DockPanel>
     </Grid>
 </Window>

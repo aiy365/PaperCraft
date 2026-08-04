@@ -30,6 +30,8 @@ namespace PaperCraft.App;
 
 public partial class MainWindow : Window
 {
+    private const string LegacyReimbursementPromptMarker = "每笔交易输出一行四列 TSV";
+
     private sealed record PreparedReimbursementEvidence(
         ReimbursementEntry Entry,
         byte[] Png,
@@ -117,6 +119,7 @@ public partial class MainWindow : Window
                 await LoadSettingsAsync(token);
                 RefreshPrinters();
                 await TryRestoreRecoveryAsync(token);
+                UpgradeLegacyProjectPrompt();
             },
             "初始化失败");
         _recoveryTimer.Start();
@@ -705,19 +708,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        var result = MessageBox.Show(
-            this,
-            "检测到上次未正常关闭时保存的恢复工程。\n\n是否现在恢复？",
-            "纸匠工程恢复",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (result == MessageBoxResult.No)
+        try
+        {
+            await _viewModel.LoadRecoveryAsync(_recoveryPath, cancellationToken);
+            _lastRecoveryVersion = _viewModel.ChangeVersion;
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             DeleteRecoveryFile();
-            return;
+            _viewModel.StatusMessage = $"上次工作状态无法恢复，已使用新工程：{exception.Message}";
         }
-
-        await _viewModel.LoadRecoveryAsync(_recoveryPath, cancellationToken);
     }
 
     private async void RecoveryTimer_Tick(object? sender, EventArgs e)
@@ -730,6 +731,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        await SaveRecoverySnapshotAsync();
+    }
+
+    private async Task<bool> SaveRecoverySnapshotAsync()
+    {
         _isSavingRecovery = true;
         var versionBeingSaved = _viewModel.ChangeVersion;
         try
@@ -737,12 +743,13 @@ public partial class MainWindow : Window
             Directory.CreateDirectory(Path.GetDirectoryName(_recoveryPath)!);
             await _viewModel.SaveRecoveryAsync(_recoveryPath);
             _lastRecoveryVersion = versionBeingSaved;
+            return true;
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            _viewModel.StatusMessage =
-                $"自动恢复副本保存失败：{exception.Message}";
+            _viewModel.StatusMessage = $"工作状态自动保存失败：{exception.Message}";
+            return false;
         }
         finally
         {
@@ -858,6 +865,21 @@ public partial class MainWindow : Window
             changed = true;
         }
 
+        for (var index = 0; index < settings.AiProviders.Count; index++)
+        {
+            var profile = settings.AiProviders[index];
+            if (profile.DefaultPrompt?.Contains(
+                    LegacyReimbursementPromptMarker,
+                    StringComparison.Ordinal) == true)
+            {
+                settings.AiProviders[index] = profile with
+                {
+                    DefaultPrompt = MainWindowViewModel.BuiltInReimbursementPrompt,
+                };
+                changed = true;
+            }
+        }
+
         if (!settings.OcrProviders.Any(profile =>
                 string.Equals(
                     profile.Id,
@@ -879,6 +901,17 @@ public partial class MainWindow : Window
         }
 
         return changed;
+    }
+
+    private void UpgradeLegacyProjectPrompt()
+    {
+        if (_viewModel.Prompt.Contains(
+                LegacyReimbursementPromptMarker,
+                StringComparison.Ordinal))
+        {
+            _viewModel.Prompt = MainWindowViewModel.BuiltInReimbursementPrompt;
+            _viewModel.StatusMessage = "已恢复上次工作状态，并将旧版 TSV 报销提示词升级为 JSON。";
+        }
     }
 
     private static OcrProviderProfile? GetDefaultOcrProfile(ApplicationSettings settings) =>
@@ -2444,7 +2477,6 @@ public partial class MainWindow : Window
         if (_allowClose)
         {
             _recoveryTimer.Stop();
-            DeleteRecoveryFile();
             _operationCancellation?.Cancel();
             _assetPreviewCancellation?.Cancel();
             _slotDetailCancellation?.Cancel();
@@ -2475,17 +2507,27 @@ public partial class MainWindow : Window
             await Task.Delay(50);
         }
 
-        if (await ConfirmDiscardOrSaveAsync())
+        var stateSaved = await SaveRecoverySnapshotAsync();
+        if (!stateSaved)
         {
-            await PersistUiPreferencesAsync();
-            _allowClose = true;
-            Close();
+            var closeAnyway = MessageBox.Show(
+                this,
+                "当前工作状态自动保存失败。继续关闭可能丢失本次修改，是否仍要关闭？",
+                "无法自动保存工程",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (closeAnyway != MessageBoxResult.Yes)
+            {
+                _isClosing = false;
+                _recoveryTimer.Start();
+                return;
+            }
         }
-        else
-        {
-            _isClosing = false;
-            _recoveryTimer.Start();
-        }
+
+        await PersistUiPreferencesAsync();
+        _allowClose = true;
+        Close();
     }
 
     private async Task PersistUiPreferencesAsync()

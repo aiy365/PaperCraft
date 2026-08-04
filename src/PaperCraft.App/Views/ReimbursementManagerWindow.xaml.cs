@@ -4,6 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using PaperCraft.App.Services.Printing;
 using PaperCraft.App.Services.Reimbursement;
 using PaperCraft.App.Services.Settings;
@@ -53,12 +56,41 @@ public partial class ReimbursementManagerWindow : Window
 
     private void LedgerGrid_OnSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSummaryText();
 
-    private void LedgerGrid_OnMouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void LedgerGrid_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (LedgerGrid.SelectedItems.Count == 1 && LedgerGrid.SelectedItem is ReimbursementBatchRowViewModel)
         {
-            BeginInlineEdit();
+            var sourceCell = FindVisualParent<DataGridCell>(e.OriginalSource as DependencyObject);
+            var editorColumnIndex = sourceCell?.Column.DisplayIndex switch
+            {
+                2 => 1,
+                3 => 2,
+                5 => 3,
+                6 => 4,
+                _ => 2,
+            };
+            BeginInlineEdit(editorColumnIndex);
+            e.Handled = true;
         }
+    }
+
+    private void LedgerGrid_OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var row = ItemsControl.ContainerFromElement(
+            LedgerGrid,
+            e.OriginalSource as DependencyObject) as DataGridRow;
+        if (row?.Item is not ReimbursementBatchRowViewModel)
+        {
+            return;
+        }
+
+        if (!row.IsSelected)
+        {
+            LedgerGrid.SelectedItems.Clear();
+            row.IsSelected = true;
+        }
+
+        LedgerGrid.Focus();
     }
 
     private async void MarkReimbursed_OnClick(object sender, RoutedEventArgs e) => await UpdateSelectedStatusAsync(ReimbursementStatus.Reimbursed);
@@ -80,7 +112,7 @@ public partial class ReimbursementManagerWindow : Window
         }
     }
 
-    private void BeginInlineEdit()
+    private void BeginInlineEdit(int editorColumnIndex = 2)
     {
         var selected = GetSelectedBatchRows();
         if (selected.Count != 1)
@@ -104,7 +136,61 @@ public partial class ReimbursementManagerWindow : Window
         }
         InlineEditorTitle.Text = $"正在编辑 {batch.NumberText} · {batch.ItemCount} 项 · 本单 ¥{batch.AmountText}";
         InlineEditorBorder.Visibility = Visibility.Visible;
-        StatusText.Text = "已进入直接编辑模式；修改完成后点击“保存整单修改”。";
+        StatusText.Text = "已进入直接编辑模式；当前单元格可直接输入，完成后保存整单修改。";
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Input,
+            () =>
+            {
+                if (_inlineEditItems.Count == 0)
+                {
+                    return;
+                }
+
+                InlineEditorGrid.SelectedItem = _inlineEditItems[0];
+                var columnIndex = Math.Clamp(editorColumnIndex, 1, InlineEditorGrid.Columns.Count - 1);
+                InlineEditorGrid.CurrentCell = new DataGridCellInfo(
+                    _inlineEditItems[0],
+                    InlineEditorGrid.Columns[columnIndex]);
+                InlineEditorGrid.ScrollIntoView(_inlineEditItems[0], InlineEditorGrid.Columns[columnIndex]);
+                InlineEditorGrid.Focus();
+                InlineEditorGrid.BeginEdit();
+            });
+    }
+
+    private void CopySelectedNumber_OnClick(object sender, RoutedEventArgs e)
+    {
+        var batches = GetSelectedBatchRows();
+        if (batches.Count == 0)
+        {
+            MessageBox.Show(this, "请选择要复制编号的报销单。", "复制报销单编号", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(string.Join(Environment.NewLine, batches.Select(static batch => batch.NumberText)));
+            StatusText.Text = $"已复制 {batches.Count} 张报销单的编号";
+        }
+        catch (Exception exception) when (exception is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            MessageBox.Show(this, exception.Message, "无法复制编号", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject? source)
+        where T : DependencyObject
+    {
+        while (source is not null)
+        {
+            if (source is T target)
+            {
+                return target;
+            }
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return null;
     }
 
     private void CancelInlineEdit_OnClick(object sender, RoutedEventArgs e)

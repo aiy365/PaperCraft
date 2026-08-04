@@ -58,7 +58,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock x:Name="StatusText" Foreground="#334155" Text="正在加载…" />
-                    <TextBlock Margin="0,4,0,0" Foreground="{StaticResource MutedBrush}" Text="提示：双击报销单可编辑本单全部费用；选择报销单后再执行整单操作。" />
+                    <TextBlock Margin="0,4,0,0" Foreground="{StaticResource MutedBrush}" Text="提示：双击日期、费用内容、附件或金额即可直接输入；右击报销单可执行常用整单操作。" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Text="报销单打印机" />
@@ -122,7 +122,22 @@
                       SelectionMode="Extended"
                       SelectionUnit="FullRow"
                       SelectionChanged="LedgerGrid_OnSelectionChanged"
+                      PreviewMouseRightButtonDown="LedgerGrid_OnPreviewMouseRightButtonDown"
                       MouseDoubleClick="LedgerGrid_OnMouseDoubleClick">
+                <DataGrid.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="编辑整单" Click="Edit_OnClick" />
+                        <MenuItem Header="重打整单" Click="Reprint_OnClick" />
+                        <Separator />
+                        <MenuItem Header="标记整单已报销" Click="MarkReimbursed_OnClick" />
+                        <MenuItem Header="标记整单已销账" Click="MarkReconciled_OnClick" />
+                        <Separator />
+                        <MenuItem Header="复制报销单编号" Click="CopySelectedNumber_OnClick" />
+                        <MenuItem Header="打开归档目录" Click="OpenArchiveRoot_OnClick" />
+                        <Separator />
+                        <MenuItem Header="永久删除整单" Foreground="#B91C1C" Click="Delete_OnClick" />
+                    </ContextMenu>
+                </DataGrid.ContextMenu>
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="报销单" Width="150" Binding="{Binding NumberText}" />
                     <DataGridTextColumn Header="状态" Width="92" Binding="{Binding StatusText}" />

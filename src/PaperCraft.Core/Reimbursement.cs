@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace PaperCraft.Core;
@@ -1220,6 +1221,10 @@ public static class ReimbursementDraftParser
         @"(?<!\d)(\d{2,4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?)(?!\d)",
         RegexOptions.Compiled);
 
+    private static readonly Regex CompactDatePattern = new(
+        @"(?<!\d)(\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?!\d)",
+        RegexOptions.Compiled);
+
     private static readonly Regex SourcePattern = new(
         @"第\s*(\d+)\s*页\s*[·.\-—]?\s*槽位\s*(\d+)",
         RegexOptions.Compiled);
@@ -1234,6 +1239,12 @@ public static class ReimbursementDraftParser
         }
 
         var nextNumber = Math.Max(1, startingNumber);
+        var jsonEntries = ParseJson(text, ref nextNumber);
+        if (jsonEntries.Count > 0)
+        {
+            return jsonEntries;
+        }
+
         var tableEntries = ParseStructuredLines(text, ref nextNumber);
         if (tableEntries.Count > 0)
         {
@@ -1241,6 +1252,143 @@ public static class ReimbursementDraftParser
         }
 
         return ParseLooseSegments(text, ref nextNumber);
+    }
+
+    private static List<ReimbursementEntry> ParseJson(
+        string text,
+        ref int nextNumber)
+    {
+        var candidate = text.Trim();
+        if (candidate.StartsWith("```", StringComparison.Ordinal))
+        {
+            candidate = Regex.Replace(candidate, @"^```(?:json)?\s*|\s*```$", string.Empty, RegexOptions.IgnoreCase).Trim();
+        }
+
+        if (!candidate.StartsWith('{') && !candidate.StartsWith('['))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(candidate);
+            var root = document.RootElement;
+            var array = root.ValueKind == JsonValueKind.Array
+                ? root
+                : TryGetProperty(root, "items", "entries", "报销条目", "reimbursements");
+            if (array.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var entries = new List<ReimbursementEntry>();
+            foreach (var item in array.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object ||
+                    !TryGetString(item, out var dateText, "date", "expenseDate", "付款日期", "日期") ||
+                    !TryGetString(item, out var summary, "summary", "expense", "费用内容", "摘要") ||
+                    !TryGetDecimal(item, out var amount, "amount", "金额") ||
+                    amount <= 0)
+                {
+                    continue;
+                }
+
+                TryGetString(item, out var source, "source", "sourceSlot", "来源槽位", "来源");
+                TryGetString(item, out var category, "category", "类型", "费用类别");
+                TryGetInt(item, out var attachmentCount, "attachments", "attachmentCount", "张数");
+                TryGetInt(item, out var parsedNumber, "number", "编号");
+                attachmentCount = attachmentCount <= 0 ? 1 : attachmentCount;
+                var number = parsedNumber > 0 ? parsedNumber : nextNumber;
+                TryParseSource(source, out var pageNumber, out var slotNumber);
+                entries.Add(new ReimbursementEntry(
+                    Guid.NewGuid(),
+                    number,
+                    NormalizeCategory(category),
+                    NormalizeText(dateText),
+                    ShortenSummary(summary),
+                    amount,
+                    NormalizeText(source),
+                    attachmentCount,
+                    sourcePageNumber: pageNumber == 0 ? null : pageNumber,
+                    sourceSlotNumber: slotNumber == 0 ? null : slotNumber));
+                nextNumber = Math.Max(nextNumber, number + 1);
+            }
+
+            return entries;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static JsonElement TryGetProperty(JsonElement element, params string[] names)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return default;
+        }
+
+        foreach (var name in names)
+        {
+            if (element.TryGetProperty(name, out var property))
+            {
+                return property;
+            }
+        }
+
+        return default;
+    }
+
+    private static bool TryGetString(
+        JsonElement element,
+        out string value,
+        params string[] names)
+    {
+        var property = TryGetProperty(element, names);
+        value = property.ValueKind switch
+        {
+            JsonValueKind.String => property.GetString() ?? string.Empty,
+            JsonValueKind.Number => property.GetRawText(),
+            _ => string.Empty,
+        };
+        return value.Length > 0;
+    }
+
+    private static bool TryGetDecimal(
+        JsonElement element,
+        out decimal value,
+        params string[] names)
+    {
+        value = default;
+        var property = TryGetProperty(element, names);
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetDecimal(out value))
+        {
+            return true;
+        }
+
+        return property.ValueKind == JsonValueKind.String &&
+               decimal.TryParse(
+                   property.GetString(),
+                   NumberStyles.Number,
+                   CultureInfo.InvariantCulture,
+                   out value);
+    }
+
+    private static bool TryGetInt(
+        JsonElement element,
+        out int value,
+        params string[] names)
+    {
+        value = default;
+        var property = TryGetProperty(element, names);
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out value))
+        {
+            return true;
+        }
+
+        return property.ValueKind == JsonValueKind.String &&
+               int.TryParse(property.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
     public static bool TryParseSource(
@@ -1354,20 +1502,21 @@ public static class ReimbursementDraftParser
 
         foreach (var segment in segments)
         {
-            var amount = ExtractAmount([segment]);
+            var source = ExtractSource(segment);
+            var content = RemoveSourceLabel(segment);
+            var amount = ExtractAmount([content]);
             if (amount <= 0)
             {
                 continue;
             }
 
-            var source = ExtractSource(segment);
             TryParseSource(source, out var pageNumber, out var slotNumber);
             entries.Add(new ReimbursementEntry(
                 Guid.NewGuid(),
                 nextNumber++,
                 InferCategory(segment),
                 ExtractDate(segment),
-                ShortenSummary(RemoveSourceLabel(segment)),
+                ShortenSummary(RemoveDateAndAmount(content, amount)),
                 amount,
                 source,
                 sourcePageNumber: pageNumber == 0 ? null : pageNumber,
@@ -1375,6 +1524,22 @@ public static class ReimbursementDraftParser
         }
 
         return entries;
+    }
+
+    private static string RemoveDateAndAmount(string text, decimal amount)
+    {
+        var withoutDate = CompactDatePattern.Replace(
+            DatePattern.Replace(text, string.Empty),
+            string.Empty);
+        var amountText = amount.ToString("0.##", CultureInfo.InvariantCulture);
+        var withoutAmount = Regex.Replace(
+            withoutDate,
+            $@"(?<!\d){Regex.Escape(amountText)}(?!\d)",
+            string.Empty,
+            RegexOptions.IgnoreCase);
+        return Regex.Replace(withoutAmount, @"(?:金额|合计|实付|付款|支付)\s*[:：]?", string.Empty)
+            .Trim()
+            .Trim('[', ']', '【', '】');
     }
 
     private static IEnumerable<string> SplitLines(string text) =>
@@ -1424,6 +1589,15 @@ public static class ReimbursementDraftParser
 
         foreach (Match match in AnyNumberPattern.Matches(text).Cast<Match>().Reverse())
         {
+            if (match.Groups[1].Value.Contains('.', StringComparison.Ordinal) &&
+                TryParseAmount(match.Groups[1].Value, out var amount))
+            {
+                return amount;
+            }
+        }
+
+        foreach (Match match in AnyNumberPattern.Matches(text).Cast<Match>().Reverse())
+        {
             if (TryParseAmount(match.Groups[1].Value, out var amount) &&
                 !LooksLikeYear(amount))
             {
@@ -1444,10 +1618,22 @@ public static class ReimbursementDraftParser
     private static bool LooksLikeYear(decimal value) =>
         value >= 1900 && value <= 2100 && decimal.Truncate(value) == value;
 
-    private static string ExtractDate(string text) =>
-        DatePattern.Match(text) is { Success: true } match
-            ? NormalizeText(match.Groups[1].Value)
-            : string.Empty;
+    private static string ExtractDate(string text)
+    {
+        var compact = CompactDatePattern.Match(text);
+        if (compact.Success)
+        {
+            return compact.Groups[1].Value;
+        }
+
+        var separated = DatePattern.Match(text);
+        if (separated.Success)
+        {
+            return NormalizeText(separated.Groups[1].Value);
+        }
+
+        return string.Empty;
+    }
 
     private static string ExtractSource(string text)
     {

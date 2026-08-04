@@ -5,6 +5,14 @@ namespace PaperCraft.Tests.App;
 public sealed class ReimbursementFormRenderServiceTests
 {
     [Fact]
+    public void CapitalAmountDigits_FillLeadingCellsAndKeepZeroFen()
+    {
+        var digits = ReimbursementFormRenderService.FormatCapitalAmountDigits(16.50m);
+
+        Assert.Equal(["ⓧ", "ⓧ", "ⓧ", "ⓧ", "壹", "陆", "伍", "零"], digits);
+    }
+
+    [Fact]
     public void PrintGrid_RequiresSixOrderedLinesOnEachAxis()
     {
         var valid = new ReimbursementPrintGridCalibration(
