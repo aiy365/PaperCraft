@@ -1062,25 +1062,26 @@
                                                 Content="管理"
                                                 ToolTip="打开已打印、已报销、已销账记录"
                                                 Click="OpenReimbursementManager_Click" />
+                                        <Button x:Name="IssueReimbursementButton"
+                                                MinHeight="28"
+                                                Margin="8,0,0,0"
+                                                Padding="8,2"
+                                                Style="{StaticResource PrimaryButton}"
+                                                Content="保存且打印"
+                                                ToolTip="保存报销证据、打印预印报销单并登记台账；完成后清空当前草稿"
+                                                Click="IssueReimbursement_Click" />
                                     </StackPanel>
                                     <ComboBox x:Name="ReimbursementPrinterCombo"
                                               Style="{StaticResource UnifiedComboBox}"
                                               ItemTemplate="{StaticResource PrinterQueueItemTemplate}"
                                               SelectionChanged="ReimbursementPrinterCombo_SelectionChanged" />
                                 </DockPanel>
-                                <Button x:Name="IssueReimbursementButton"
-                                        Height="38"
-                                        Margin="0,8,0,0"
-                                        Style="{StaticResource PrimaryButton}"
-                                        Content="打印报销单并登记"
-                                        ToolTip="提交预印报销单套打、保存证据图片并写入本地台账"
-                                        Click="IssueReimbursement_Click" />
                                 <Button x:Name="CompleteReimbursementButton"
                                         Height="38"
                                         Margin="0,6,0,0"
                                         Style="{StaticResource PrimaryButton}"
                                         Content="一键完成本次报销"
-                                        ToolTip="先打印报销单并登记，再打印当前版面并按设置处理源文件"
+                                        ToolTip="先识别并生成报销草稿；确认后保存且打印报销单，再打印当前版面"
                                         Click="CompleteReimbursement_Click" />
                             </StackPanel>
                         </Grid>

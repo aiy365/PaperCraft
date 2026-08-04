@@ -23,7 +23,7 @@ public sealed class ReimbursementDraftParserTests
 
         Assert.Equal(18, entry.Number);
         Assert.Equal("260730", entry.DateText);
-        Assert.Equal("小耳朵12V2A电源适配器", entry.Summary);
+        Assert.Equal("小耳朵12V2A电源适配器 260730", entry.Summary);
         Assert.Equal(16.50m, entry.Amount);
         Assert.Equal(1, entry.AttachmentCount);
         Assert.Equal(1, entry.SourcePageNumber);
@@ -38,10 +38,24 @@ public sealed class ReimbursementDraftParserTests
         var entry = Assert.Single(ReimbursementDraftParser.Parse(text, startingNumber: 19));
 
         Assert.Equal("260730", entry.DateText);
-        Assert.Equal("小耳朵12V2A电源适配器", entry.Summary);
+        Assert.Equal("小耳朵12V2A电源适配器 260730", entry.Summary);
         Assert.Equal(16.50m, entry.Amount);
         Assert.Equal(1, entry.SourcePageNumber);
         Assert.Equal(1, entry.SourceSlotNumber);
+    }
+
+    [Fact]
+    public void Parse_LeavesManualSourceVisibleForUserCorrection()
+    {
+        const string text = """
+            [{"date":"260506","summary":"粉盒套装 260506","amount":140.99,"source":"人工待指定","attachments":1}]
+            """;
+
+        var entry = Assert.Single(ReimbursementDraftParser.Parse(text, startingNumber: 20));
+
+        Assert.Equal("人工待指定", entry.SourceLabel);
+        Assert.Null(entry.SourcePageNumber);
+        Assert.Null(entry.SourceSlotNumber);
     }
 
     [Fact]
@@ -55,7 +69,7 @@ public sealed class ReimbursementDraftParserTests
         Assert.Equal(32, entry.Number);
         Assert.Equal("其他", entry.Category);
         Assert.Equal("260725", entry.DateText);
-        Assert.Equal("ChatGPT Plus成品号", entry.Summary);
+        Assert.Equal("ChatGPT Plus成品号 260725", entry.Summary);
         Assert.Equal(1, entry.AttachmentCount);
         Assert.Equal(16.23m, entry.Amount);
         Assert.Equal(2, entry.SourcePageNumber);
@@ -77,7 +91,7 @@ public sealed class ReimbursementDraftParserTests
         Assert.Equal(655, entries[0].Number);
         Assert.Equal("软件与云服务", entries[0].Category);
         Assert.Equal("2026-07-25", entries[0].DateText);
-        Assert.Equal("ChatGPT Plus 月卡", entries[0].Summary);
+        Assert.Equal("ChatGPT Plus 月卡 260725", entries[0].Summary);
         Assert.Equal(93.00m, entries[0].Amount);
         Assert.Equal("第 1 页 · 槽位 2", entries[0].SourceLabel);
         Assert.Equal(1, entries[0].SourcePageNumber);
@@ -228,6 +242,36 @@ public sealed class ReimbursementDraftParserTests
         var match = Assert.Single(matches);
         Assert.False(match.IsBlocking);
         Assert.Equal(ReimbursementDuplicateSeverity.Low, match.Severity);
+    }
+
+    [Fact]
+    public void DuplicateDetector_IgnoresPresentationDateSuffixInSummary()
+    {
+        var historical = new ReimbursementEntry(
+            Guid.NewGuid(),
+            31,
+            "办公用品",
+            "260506",
+            "粉盒鼓架套装",
+            140.99m,
+            "人工待指定",
+            status: ReimbursementStatus.Printed);
+        var candidate = new ReimbursementEntry(
+            Guid.NewGuid(),
+            32,
+            "办公用品",
+            "260506",
+            "粉盒鼓架套装 260506",
+            140.99m,
+            "人工待指定");
+
+        var match = Assert.Single(ReimbursementDuplicateDetector.FindMatches(
+            [candidate],
+            [historical],
+            includeLowRisk: true));
+
+        Assert.True(match.IsBlocking);
+        Assert.Equal(ReimbursementDuplicateSeverity.Confirmed, match.Severity);
     }
 
     [Fact]

@@ -661,8 +661,8 @@ public static class ReimbursementDuplicateDetector
 
         var candidateDate = ReimbursementDuplicateFingerprint.NormalizeDate(candidate.DateText);
         var existingDate = ReimbursementDuplicateFingerprint.NormalizeDate(existing.DateText);
-        var candidateSummary = ReimbursementDuplicateFingerprint.NormalizeComparableText(candidate.Summary);
-        var existingSummary = ReimbursementDuplicateFingerprint.NormalizeComparableText(existing.Summary);
+        var candidateSummary = ReimbursementDuplicateFingerprint.NormalizeSummary(candidate.Summary);
+        var existingSummary = ReimbursementDuplicateFingerprint.NormalizeSummary(existing.Summary);
         var summarySimilarity = CalculateSimilarity(candidateSummary, existingSummary);
         if (candidateDate.Length > 0 &&
             string.Equals(candidateDate, existingDate, StringComparison.Ordinal) &&
@@ -837,7 +837,7 @@ public static class ReimbursementDuplicateFingerprint
         }
 
         var date = NormalizeDate(entry.DateText);
-        var summary = NormalizeComparableText(entry.Summary);
+        var summary = NormalizeSummary(entry.Summary);
         if (date.Length == 0 || summary.Length == 0 || entry.Amount <= 0)
         {
             return string.Empty;
@@ -862,6 +862,12 @@ public static class ReimbursementDuplicateFingerprint
 
     public static string NormalizeIdentifier(string? text) =>
         NormalizeComparableText(text);
+
+    public static string NormalizeSummary(string? text)
+    {
+        var normalized = NormalizeComparableText(text);
+        return Regex.Replace(normalized, @"\d{6}$", string.Empty, RegexOptions.CultureInvariant);
+    }
 
     public static string NormalizeComparableText(string? text)
     {
@@ -1300,14 +1306,17 @@ public static class ReimbursementDraftParser
                 attachmentCount = attachmentCount <= 0 ? 1 : attachmentCount;
                 var number = parsedNumber > 0 ? parsedNumber : nextNumber;
                 TryParseSource(source, out var pageNumber, out var slotNumber);
+                var normalizedSource = string.IsNullOrWhiteSpace(source)
+                    ? "人工待指定"
+                    : NormalizeText(source);
                 entries.Add(new ReimbursementEntry(
                     Guid.NewGuid(),
                     number,
                     NormalizeCategory(category),
                     NormalizeText(dateText),
-                    ShortenSummary(summary),
+                    SummaryWithDate(summary, dateText),
                     amount,
-                    NormalizeText(source),
+                    normalizedSource,
                     attachmentCount,
                     sourcePageNumber: pageNumber == 0 ? null : pageNumber,
                     sourceSlotNumber: slotNumber == 0 ? null : slotNumber));
@@ -1478,7 +1487,7 @@ public static class ReimbursementDraftParser
                 number,
                 category,
                 dateText,
-                summary,
+                SummaryWithDate(summary, dateText),
                 amount,
                 source,
                 sourcePageNumber: pageNumber == 0 ? null : pageNumber,
@@ -1511,12 +1520,13 @@ public static class ReimbursementDraftParser
             }
 
             TryParseSource(source, out var pageNumber, out var slotNumber);
+            var dateText = ExtractDate(segment);
             entries.Add(new ReimbursementEntry(
                 Guid.NewGuid(),
                 nextNumber++,
                 InferCategory(segment),
-                ExtractDate(segment),
-                ShortenSummary(RemoveDateAndAmount(content, amount)),
+                dateText,
+                SummaryWithDate(RemoveDateAndAmount(content, amount), dateText),
                 amount,
                 source,
                 sourcePageNumber: pageNumber == 0 ? null : pageNumber,
@@ -1694,5 +1704,32 @@ public static class ReimbursementDraftParser
     {
         var summary = NormalizeText(text);
         return summary.Length <= 80 ? summary : string.Concat(summary.AsSpan(0, 80), "…");
+    }
+
+    private static string SummaryWithDate(string summary, string dateText)
+    {
+        var normalizedSummary = NormalizeText(summary);
+        var normalizedDate = NormalizeSummaryDate(dateText);
+        if (normalizedDate.Length == 0 ||
+            normalizedDate == "待确认" ||
+            normalizedSummary.EndsWith($" {normalizedDate}", StringComparison.Ordinal))
+        {
+            return ShortenSummary(normalizedSummary);
+        }
+
+        return ShortenSummary($"{normalizedSummary} {normalizedDate}");
+    }
+
+    private static string NormalizeSummaryDate(string dateText)
+    {
+        var normalized = NormalizeText(dateText);
+        if (Regex.IsMatch(normalized, @"^\d{6}$", RegexOptions.CultureInvariant))
+        {
+            return normalized;
+        }
+
+        return ReimbursementFileName.TryParseExpenseDate(normalized, out var date)
+            ? date.ToString("yyMMdd", CultureInfo.InvariantCulture)
+            : normalized;
     }
 }

@@ -24,7 +24,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         【交易去重】
 
-        同一交易的订单、付款记录、发票和截图只输出一行。
+        同一交易的账单页、订单详情、付款记录、发票和截图只输出一行；同一槽位中的账单详情与订单详情通常是同一笔交易，不得重复输出。
 
         按以下信息综合判断重复：
         1. 完整付款时间；
@@ -42,6 +42,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         第 X 页 · 槽位 Y
 
         如果同一交易在多个槽位重复出现，只保留第一次出现的槽位。
+        如果无法确认来源槽位，source 必须填写“人工待指定”，不得猜测或伪造槽位；用户会在报销草稿的“来源”格中手工改成“第 X 页 · 槽位 Y”。
 
         【字段规则】
 
@@ -51,10 +52,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         - 日期字段禁止出现“-”“/”或四位年份；
         - 无法确认时输出“待确认”。
 
-        商品描述：
-        - 提炼实际购买内容；
-        - 最多20个字符；
+        费用内容：
+        - 提炼实际购买内容，并尽量保留商品型号、规格、数量或服务周期等有助于财务核对的信息；
         - 删除促销语、成功状态、订单号、多余符号和无关说明；
+        - 最多40个字符，不能只写“其他”“商品”或商户名称；
+        - summary 必须是“费用内容 + 一个半角空格 + 付款日期”的完整字符串，例如：粉盒3000页鼓架12000页套装 260506；
+        - 例如“粉盒3000页/电话12000页”“粉盒装架套装|上机即用”应合并为“粉盒3000页鼓架12000页套装”，不要只写“粉盒鼓架套装”；
+        - 例如“[瑞昱新品]Realtek8127AT芯片”“万兆网卡PCIe.3.0X4”应整理为“Realtek8127AT万兆网卡”，保留型号和关键规格；
         - 无法确认时输出“商品待确认”。
 
         清理示例：
@@ -79,23 +83,23 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         [
           {
             "date": "260725",
-            "summary": "ChatGPT Plus成品号",
+            "summary": "ChatGPT Plus成品号 260725",
             "amount": 16.23,
             "source": "第 2 页 · 槽位 1",
             "attachments": 1
           }
         ]
 
-        date 是付款日期字符串；summary 是费用内容；amount 是报销金额数字；source 是首次出现的来源槽位；attachments 是附件张数整数。
+        date 是付款日期字符串；summary 是“费用内容 + 半角空格 + 日期”；amount 是报销金额数字；source 是首次来源槽位或“人工待指定”；attachments 是附件张数整数。
 
         【输出前强制校验】
 
         1. 根元素必须是 JSON 数组，即使只有一笔交易也不能输出单个对象。
         2. 每个对象必须恰好包含 date、summary、amount、source、attachments。
         3. date 必须是6位数字或“待确认”，不得包含“-”“/”或四位年份。
-        4. summary 不得超过20个字符。
+        4. summary 必须包含一个半角空格和六位付款日期，且总长度不得超过40个字符。
         5. amount 必须是大于0的数字，不得写成字符串，不得使用附件张数或页码代替。
-        6. source 必须符合“第 X 页 · 槽位 Y”。
+        6. source 必须符合“第 X 页 · 槽位 Y”，或严格填写“人工待指定”。
         7. attachments 必须是大于0的整数，默认是1。
         8. 任一对象不合格时，在内部修正后再输出，不得输出错误版本。
 
@@ -1607,6 +1611,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 enriched.SourceSlotNumber is { } slotNumber)
             {
                 usedSlots.Add((pageNumber, slotNumber));
+                yield return enriched;
+                continue;
+            }
+
+            // 非空但无法解析为槽位的来源是用户的手工备注，不能被自动分配覆盖。
+            // 只有真正没有来源时，才按当前素材顺序提供一个便捷默认槽位。
+            if (!string.IsNullOrWhiteSpace(enriched.SourceLabel))
+            {
                 yield return enriched;
                 continue;
             }

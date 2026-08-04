@@ -79,7 +79,7 @@ dotnet test PaperCraft.slnx -c Release --no-build --no-restore
 生成 Windows x64 自包含便携包：
 
 ```powershell
-.\scripts\package-portable.ps1 -Version 0.2.1.1
+.\scripts\package-portable.ps1 -Version 0.2.1.2
 ```
 
 解决方案保持三层：

@@ -1177,6 +1177,39 @@ public partial class MainWindow : Window
             return;
         }
 
+        var generated = await RunUiOperationAsync(
+            async token =>
+            {
+                await RunOcrAsync(token);
+                await GenerateAiAndCreateDraftAsync(token);
+            },
+            "识别或生成失败");
+        if (!generated)
+        {
+            return;
+        }
+
+        var draftCount = _viewModel.GetReimbursementDraftEntries()
+            .Count(static entry => entry.Status == ReimbursementStatus.Draft);
+        if (draftCount == 0)
+        {
+            ShowInformation("识别完成，但没有生成可出具的报销草稿。", "本次报销");
+            return;
+        }
+
+        var confirmation = MessageBox.Show(
+            this,
+            $"已生成 {draftCount} 条报销草稿。\n\n点击“是”后将保存且打印报销单，并继续打印当前版面；打印前可先在草稿表格中修改内容。\n\n是否继续？",
+            "确认完成本次报销",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+        if (confirmation != MessageBoxResult.Yes)
+        {
+            _viewModel.StatusMessage = "已生成报销草稿，等待确认打印。";
+            return;
+        }
+
         var reimbursementIssued = await IssueReimbursementAsync();
         if (!reimbursementIssued)
         {
@@ -1277,7 +1310,7 @@ public partial class MainWindow : Window
         var evidence = Array.Empty<PreparedReimbursementEvidence>();
         var submitted = false;
 
-        await RunUiOperationAsync(
+        var operationSucceeded = await RunUiOperationAsync(
             async token =>
             {
                 _viewModel.StatusMessage = "正在准备报销证据归档图片…";
@@ -1343,12 +1376,15 @@ public partial class MainWindow : Window
             },
             "报销单出具失败");
 
-        if (submitted)
+        if (submitted && operationSucceeded)
         {
             await PersistUiPreferencesAsync();
+            _viewModel.ClearReimbursementDrafts();
+            _viewModel.StatusMessage =
+                $"保存且打印完成：1 张报销单 · {entries.Length} 项费用 · 草稿已清空";
         }
 
-        return submitted;
+        return submitted && operationSucceeded;
     }
 
     private async void Print_Click(object sender, RoutedEventArgs e) =>
@@ -1656,7 +1692,7 @@ public partial class MainWindow : Window
         if (pageNumber is null || slotNumber is null)
         {
             throw new InvalidOperationException(
-                $"报销编号 {entry.Number} 缺少来源槽位，请在来源中保留“第 X 页 · 槽位 Y”。");
+                $"报销编号 {entry.Number} 的来源“{entry.SourceLabel}”不是可定位槽位；请在报销草稿的“来源”格填写“第 X 页 · 槽位 Y”。");
         }
 
         var page = manifest.Pages.FirstOrDefault(candidate => candidate.Number == pageNumber.Value)
