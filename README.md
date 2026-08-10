@@ -7,9 +7,11 @@
 
 **纸匠 PaperCraft** 是一款开源、本地优先的 Windows 图片与 PDF 排版打印软件，也是一套面向真实办公场景的发票 OCR、AI 报销整理、报销单套打、凭证归档和本地账套工具。
 
+> **OCR 与 AI 完全由使用者自由选择。** PaperCraft 不内置、代售或强制绑定任何收费接口，也没有会员、订阅、积分、内购、接口转售或抽成。你可以只使用免费的 Windows 本地 OCR，也可以在设置中自行配置腾讯云、MiniMax、通义千问或其他兼容服务；若选用第三方云服务，相关费用仅由对应服务商收取，与 PaperCraft 及其作者无关。不配置 OCR 或 AI，也不影响图片 / PDF 排版和打印功能。
+
 它把图片 / PDF 导入、自由分槽排版、真实纸张预览、单双面打印、票据识别、报销查重与销账管理收敛到一条工作流，适合财务票据、购物小票、证件、二维码、标签及日常办公资料。
 
-> PaperCraft is an open-source, local-first Windows desktop app for image/PDF layout printing, invoice and receipt OCR, AI-assisted expense reporting, reimbursement form printing, evidence archiving, and local expense ledger management.
+> PaperCraft is an open-source, local-first Windows desktop app for image/PDF layout printing, invoice and receipt OCR, AI-assisted expense reporting, reimbursement form printing, evidence archiving, and local expense ledger management. Bring your own OCR/AI provider: PaperCraft has no subscription, in-app purchase, API resale, or provider lock-in.
 
 [下载最新版](https://github.com/aiy365/PaperCraft/releases/latest) · [查看功能](#主要特性) · [隐私与安全](#隐私与安全) · [从源码构建](#从源码构建)
 
