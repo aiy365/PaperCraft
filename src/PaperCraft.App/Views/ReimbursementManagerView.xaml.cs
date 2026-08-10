@@ -118,6 +118,103 @@ public partial class ReimbursementManagerView : UserControl
         e.Handled = true;
     }
 
+    private void DetailRow_OnMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is not DataGridRow { DataContext: ReimbursementBatchEditItem item } row)
+        {
+            return;
+        }
+
+        row.ToolTip = CreateEvidencePreviewToolTip(item);
+    }
+
+    private void DetailRow_OnMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is DataGridRow row)
+        {
+            row.ToolTip = null;
+        }
+    }
+
+    private ToolTip CreateEvidencePreviewToolTip(ReimbursementBatchEditItem item)
+    {
+        var workArea = SystemParameters.WorkArea;
+        var previewSize = CalculateEvidencePreviewSize(workArea.Width, workArea.Height);
+        var panel = new StackPanel { MaxWidth = previewSize.Width + 20 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{item.NumberText} · {item.Summary}",
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TryFindResource("InkBrush") as Brush ?? Brushes.Black,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var preview = item.EvidencePreview;
+        if (preview is not null)
+        {
+            panel.Children.Add(new Border
+            {
+                Margin = new Thickness(0, 10, 0, 8),
+                Padding = new Thickness(8),
+                Background = Brushes.White,
+                BorderBrush = TryFindResource("BorderBrush") as Brush ?? Brushes.LightGray,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Child = new Image
+                {
+                    Source = preview,
+                    MaxWidth = previewSize.Width,
+                    MaxHeight = previewSize.Height,
+                    Stretch = Stretch.Uniform,
+                    SnapsToDevicePixels = true,
+                },
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = item.EvidenceFileName,
+                FontSize = 11,
+                Foreground = TryFindResource("MutedInkBrush") as Brush ?? Brushes.DimGray,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+        }
+        else
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Margin = new Thickness(0, 9, 0, 0),
+                Text = item.EvidenceStatusText,
+                Foreground = TryFindResource("MutedInkBrush") as Brush ?? Brushes.DimGray,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        return new ToolTip
+        {
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Mouse,
+            HorizontalOffset = 14,
+            VerticalOffset = 12,
+            MaxWidth = workArea.Width * 0.76,
+            MaxHeight = workArea.Height * 0.80,
+            Padding = new Thickness(12),
+            Content = panel,
+        };
+    }
+
+    internal static Size CalculateEvidencePreviewSize(double workAreaWidth, double workAreaHeight)
+    {
+        if (!double.IsFinite(workAreaWidth) || workAreaWidth <= 0 ||
+            !double.IsFinite(workAreaHeight) || workAreaHeight <= 0)
+        {
+            return new Size(720, 480);
+        }
+
+        // The image itself uses roughly 64% of the available height. Together with the
+        // title and filename, the whole tooltip stays within 80% of the working area.
+        var previewWidth = Math.Min(Math.Max(720, workAreaWidth * 0.62), workAreaWidth * 0.72);
+        var previewHeight = Math.Min(Math.Max(360, workAreaHeight * 0.64), workAreaHeight * 0.76);
+        return new Size(previewWidth, previewHeight);
+    }
+
     private void LedgerGrid_OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         var row = ItemsControl.ContainerFromElement(

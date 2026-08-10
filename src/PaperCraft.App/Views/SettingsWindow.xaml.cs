@@ -22,6 +22,7 @@ public partial class SettingsWindow : Window
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly ObservableCollection<AiProfileDraft> _aiProfiles = [];
+    private readonly ObservableCollection<AiProfileDraft> _visionAiProfiles = [];
     private readonly ObservableCollection<OcrProfileDraft> _ocrProfiles = [];
     private readonly HashSet<string> _deletedAiCredentialNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _deletedOcrCredentialNames = new(StringComparer.Ordinal);
@@ -29,6 +30,7 @@ public partial class SettingsWindow : Window
     private CancellationTokenSource? _diagnosticCancellation;
     private bool _isLoadingPasswords;
     private bool _hasLoaded;
+    private bool _updatingAiRoles;
 
     public SettingsWindow()
         : this(
@@ -74,8 +76,18 @@ public partial class SettingsWindow : Window
 
         InitializeComponent();
         AiProfilesList.ItemsSource = _aiProfiles;
+        VisionPrimaryRoleCombo.ItemsSource = _visionAiProfiles;
+        VisionFallbackRoleCombo.ItemsSource = _visionAiProfiles;
+        TextOrganizerRoleCombo.ItemsSource = _aiProfiles;
+        VisionOcrRoleCombo.ItemsSource = _visionAiProfiles;
         OcrProfilesList.ItemsSource = _ocrProfiles;
         AiProtocolCombo.ItemsSource = Enum.GetValues<AiProtocol>();
+        AiStructuredOutputModeCombo.ItemsSource = new[]
+        {
+            new AiStructuredOutputModeOption(AiStructuredOutputMode.JsonObject, "JSON Object（兼容性优先）"),
+            new AiStructuredOutputModeOption(AiStructuredOutputMode.JsonSchema, "JSON Schema（严格模式）"),
+            new AiStructuredOutputModeOption(AiStructuredOutputMode.PromptOnly, "仅提示词约束"),
+        };
         OcrProviderCombo.ItemsSource = Enum.GetValues<OcrProviderKind>();
         SetEditorsEnabled();
         UpdateAiConnectionHelp();
@@ -242,8 +254,9 @@ public partial class SettingsWindow : Window
             string.Empty,
             $"- PaperCraft 版本：{GetApplicationVersion()}",
             "- 设置位置：%LocalAppData%\\PaperCraft\\settings.json",
-            $"- 主用 AI：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsDefault))}",
-            $"- 备用 AI：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsFallback))}",
+            $"- 图片整理主用：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsDefault))}",
+            $"- 图片整理备用：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsFallback))}",
+            $"- OCR 文字整理：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsTextOrganizer))}",
             $"- 视觉 OCR：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsVisionOcr))}",
             $"- 传统 OCR：{FormatRole(_ocrProfiles.FirstOrDefault(static profile => profile.IsDefault))}",
             string.Empty,
@@ -259,7 +272,7 @@ public partial class SettingsWindow : Window
             foreach (var profile in _aiProfiles)
             {
                 lines.Add(
-                    $"- {SafeLabel(profile.DisplayName)} | 协议={profile.Protocol} | Base URL={SanitizeBaseUrl(profile.BaseUrl)} | 模型={SafeLabel(profile.Model)} | Key={(string.IsNullOrWhiteSpace(profile.ApiKey) ? "未填写" : "已填写（值已省略）")} | 提示词={FormatPrompt(profile.DefaultPrompt)}");
+                    $"- {SafeLabel(profile.DisplayName)} | 协议={profile.Protocol} | Base URL={SanitizeBaseUrl(profile.BaseUrl)} | 模型={SafeLabel(profile.Model)} | 图片输入={(profile.SupportsImageInput ? "已声明" : "未声明")} | 结构化输出={profile.StructuredOutputMode} | Key={(string.IsNullOrWhiteSpace(profile.ApiKey) ? "未填写" : "已填写（值已省略）")} | 提示词={FormatPrompt(profile.DefaultPrompt)}");
             }
         }
 
@@ -288,7 +301,7 @@ public partial class SettingsWindow : Window
             string.Empty,
             "## 请 AI 协助检查",
             "1. 对照服务商当前官方文档，确认协议、Base URL 和模型名是否匹配。",
-            "2. 如果用于“生成报销明细”或视觉 OCR，确认该接口明确支持图片输入；不要仅凭接口兼容 OpenAI/Anthropic 就推断支持图片。",
+            "2. 如果分配给“图片整理”或“仅 OCR”，确认该接口明确支持图片输入；不要仅凭接口兼容 OpenAI/Anthropic 就推断支持图片。",
             "3. 检查 JSON 输出能力、超时、温度和输出长度是否适合报销协议。",
             "4. 给出应修改的具体字段和测试顺序，但不要索取、生成或回显任何 API Key。",
             "5. 付费连接测试和角色切换必须先由我确认。",
@@ -401,7 +414,8 @@ public partial class SettingsWindow : Window
                 apiKey,
                 profile.Id == settings.SelectedAiProviderId,
                 profile.Id == settings.FallbackAiProviderId,
-                profile.Id == settings.VisionOcrAiProviderId));
+                profile.Id == settings.VisionOcrAiProviderId,
+                profile.Id == settings.TextOrganizerAiProviderId));
         }
 
         var ocrDrafts = new List<OcrProfileDraft>();
@@ -426,6 +440,7 @@ public partial class SettingsWindow : Window
         foreach (var draft in aiDrafts)
         {
             _aiProfiles.Add(draft);
+            draft.PropertyChanged += AiProfileDraft_OnPropertyChanged;
         }
 
         _ocrProfiles.Clear();
@@ -434,8 +449,8 @@ public partial class SettingsWindow : Window
             _ocrProfiles.Add(draft);
         }
 
-        EnsureOneDefault(_aiProfiles);
         EnsureOneDefault(_ocrProfiles);
+        RefreshAiRoleAssignments();
         AiProfilesList.SelectedIndex = _aiProfiles.Count > 0 ? 0 : -1;
         OcrProfilesList.SelectedIndex = _ocrProfiles.Count > 0 ? 0 : -1;
         _loadedSettings = settings;
@@ -466,7 +481,9 @@ public partial class SettingsWindow : Window
     private void AddAiProfile_OnClick(object sender, RoutedEventArgs e)
     {
         var draft = AiProfileDraft.CreateNew(_aiProfiles.Count == 0);
+        draft.PropertyChanged += AiProfileDraft_OnPropertyChanged;
         _aiProfiles.Add(draft);
+        RefreshAiRoleAssignments();
         AiProfilesList.SelectedItem = draft;
         SetEditorsEnabled();
     }
@@ -480,49 +497,122 @@ public partial class SettingsWindow : Window
         }
 
         var removedDefault = selected.IsDefault;
+        var removedTextOrganizer = selected.IsTextOrganizer;
         var index = AiProfilesList.SelectedIndex;
         _deletedAiCredentialNames.Add(selected.CredentialName);
+        selected.PropertyChanged -= AiProfileDraft_OnPropertyChanged;
         _aiProfiles.Remove(selected);
-        if (removedDefault && _aiProfiles.Count > 0)
+        if (removedDefault)
         {
-            _aiProfiles[0].IsDefault = true;
-            _aiProfiles[0].IsFallback = false;
+            var replacement = _aiProfiles.FirstOrDefault(static profile => profile.SupportsImageInput);
+            if (replacement is not null)
+            {
+                replacement.IsDefault = true;
+                replacement.IsFallback = false;
+            }
+        }
+
+        if (removedTextOrganizer && _aiProfiles.Count > 0)
+        {
+            _aiProfiles[0].IsTextOrganizer = true;
         }
 
         AiProfilesList.SelectedIndex = Math.Min(index, _aiProfiles.Count - 1);
+        RefreshAiRoleAssignments();
         SetEditorsEnabled();
     }
 
-    private void SetDefaultAiProfile_OnClick(object sender, RoutedEventArgs e)
+    private void AiProfileDraft_OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (AiProfilesList.SelectedItem is not AiProfileDraft selected)
+        if (e.PropertyName == nameof(AiProfileDraft.SupportsImageInput))
+        {
+            RefreshAiRoleAssignments();
+        }
+    }
+
+    private void RefreshAiRoleAssignments()
+    {
+        if (!IsInitialized)
         {
             return;
         }
 
+        _updatingAiRoles = true;
+        try
+        {
+            var visualProfiles = _aiProfiles.Where(static profile => profile.SupportsImageInput).ToArray();
+            _visionAiProfiles.Clear();
+            foreach (var profile in visualProfiles)
+            {
+                _visionAiProfiles.Add(profile);
+            }
+
+            var primary = _aiProfiles.FirstOrDefault(static profile => profile.IsDefault);
+            if (primary is not null && !primary.SupportsImageInput)
+            {
+                primary.IsDefault = false;
+                primary = null;
+            }
+
+            var fallback = _aiProfiles.FirstOrDefault(static profile => profile.IsFallback);
+            if (fallback is not null && !fallback.SupportsImageInput)
+            {
+                fallback.IsFallback = false;
+                fallback = null;
+            }
+
+            var visionOcr = _aiProfiles.FirstOrDefault(static profile => profile.IsVisionOcr);
+            if (visionOcr is not null && !visionOcr.SupportsImageInput)
+            {
+                visionOcr.IsVisionOcr = false;
+                visionOcr = null;
+            }
+
+            VisionPrimaryRoleCombo.SelectedItem = primary;
+            VisionFallbackRoleCombo.SelectedItem = fallback;
+            TextOrganizerRoleCombo.SelectedItem =
+                _aiProfiles.FirstOrDefault(static profile => profile.IsTextOrganizer);
+            VisionOcrRoleCombo.SelectedItem = visionOcr;
+        }
+        finally
+        {
+            _updatingAiRoles = false;
+        }
+    }
+
+    private void VisionPrimaryRoleCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingAiRoles)
+        {
+            return;
+        }
+
+        var selected = VisionPrimaryRoleCombo.SelectedItem as AiProfileDraft;
         foreach (var profile in _aiProfiles)
         {
             profile.IsDefault = ReferenceEquals(profile, selected);
         }
 
-        selected.IsFallback = false;
+        if (selected?.IsFallback == true)
+        {
+            selected.IsFallback = false;
+            VisionFallbackRoleCombo.SelectedItem = null;
+        }
     }
 
-    private void SetFallbackAiProfile_OnClick(object sender, RoutedEventArgs e)
+    private void VisionFallbackRoleCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (AiProfilesList.SelectedItem is not AiProfileDraft selected)
+        if (_updatingAiRoles)
         {
             return;
         }
 
-        if (selected.IsDefault)
+        var selected = VisionFallbackRoleCombo.SelectedItem as AiProfileDraft;
+        if (selected?.IsDefault == true)
         {
-            MessageBox.Show(
-                this,
-                "主用连接不能同时作为备用。请先选择另一个连接。",
-                "选择备用 AI",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            _updatingAiRoles = true;
+            VisionFallbackRoleCombo.SelectedItem = null;
+            _updatingAiRoles = false;
             return;
         }
 
@@ -532,21 +622,46 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void SetVisionOcrAiProfile_OnClick(object sender, RoutedEventArgs e)
+    private void TextOrganizerRoleCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (AiProfilesList.SelectedItem is not AiProfileDraft selected)
+        if (_updatingAiRoles)
         {
             return;
         }
 
+        var selected = TextOrganizerRoleCombo.SelectedItem as AiProfileDraft;
+        foreach (var profile in _aiProfiles)
+        {
+            profile.IsTextOrganizer = ReferenceEquals(profile, selected);
+        }
+    }
+
+    private void VisionOcrRoleCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingAiRoles)
+        {
+            return;
+        }
+
+        var selected = VisionOcrRoleCombo.SelectedItem as AiProfileDraft;
         foreach (var profile in _aiProfiles)
         {
             profile.IsVisionOcr = ReferenceEquals(profile, selected);
         }
     }
 
+    private void ClearFallbackAiProfile_OnClick(object sender, RoutedEventArgs e)
+    {
+        VisionFallbackRoleCombo.SelectedItem = null;
+        foreach (var profile in _aiProfiles)
+        {
+            profile.IsFallback = false;
+        }
+    }
+
     private void ClearVisionOcrAiProfile_OnClick(object sender, RoutedEventArgs e)
     {
+        VisionOcrRoleCombo.SelectedItem = null;
         foreach (var profile in _aiProfiles)
         {
             profile.IsVisionOcr = false;
@@ -717,7 +832,8 @@ public partial class SettingsWindow : Window
                 "适用于 Qwen、火山方舟、本机模型及多数 OpenAI 兼容服务。Base URL 填到版本根路径，例如 https://dashscope.aliyuncs.com/compatible-mode/v1；程序会自动补 /chat/completions。模型填控制台显示的精确名称；公网服务填写 API Key，本机或局域网服务仅在服务端不校验时可留空。",
             _ => "先选择协议，再按服务商文档填写 Base URL、模型和凭据。",
         } + Environment.NewLine +
-        "报销建议：直接读图时，主用和备用都选择服务商明确支持图片的模型；只整理 OCR 文本时可以使用纯文本模型。温度填 0，超时建议 90 秒，输出长度建议至少 4096 Token。默认提示词可保留内置 JSON v2 规则；保存后先做连接测试，再用不含敏感信息的样图测试读图。";
+        "能力必须显式声明：只有按服务商文档确认并通过读图测试后，才勾选“支持图片输入”。Qwen 通常选择 JSON Object；仅在接口明确支持严格 JSON Schema 时选择 JSON Schema；兼容性不明时选择 Prompt Only 并依赖纸匠校验重试。" + Environment.NewLine +
+        "报销建议：直接读图时，主用和备用都选择视觉模型；只整理 OCR 文本时可以使用纯文本模型。温度填 0，超时建议 90 秒，输出长度建议至少 4096 Token。";
     }
 
     private void UpdateOcrFieldAvailability()
@@ -1030,6 +1146,7 @@ public partial class SettingsWindow : Window
 
         settings.SelectedAiProviderId = _aiProfiles.FirstOrDefault(static profile => profile.IsDefault)?.Id;
         settings.FallbackAiProviderId = _aiProfiles.FirstOrDefault(static profile => profile.IsFallback)?.Id;
+        settings.TextOrganizerAiProviderId = _aiProfiles.FirstOrDefault(static profile => profile.IsTextOrganizer)?.Id;
         settings.VisionOcrAiProviderId = _aiProfiles.FirstOrDefault(static profile => profile.IsVisionOcr)?.Id;
         settings.SelectedOcrProviderId = _ocrProfiles.FirstOrDefault(static profile => profile.IsDefault)?.Id;
         if (string.Equals(
@@ -1037,7 +1154,14 @@ public partial class SettingsWindow : Window
                 settings.FallbackAiProviderId,
                 StringComparison.Ordinal))
         {
-            error = "主用 AI 和备用 AI 必须是两个不同的连接。";
+            error = "图片整理的主用和备用必须是两个不同的连接。";
+            return false;
+        }
+
+        var visionOcr = _aiProfiles.FirstOrDefault(static profile => profile.IsVisionOcr);
+        if (visionOcr is not null && !visionOcr.SupportsImageInput)
+        {
+            error = $"AI 配置“{visionOcr.DisplayName}”没有声明支持图片输入，不能用于视觉 OCR。";
             return false;
         }
 
@@ -1111,7 +1235,9 @@ public partial class SettingsWindow : Window
             timeout,
             temperature,
             maxOutputTokens,
-            NullIfWhiteSpace(draft.DefaultPrompt));
+            NullIfWhiteSpace(draft.DefaultPrompt),
+            draft.SupportsImageInput,
+            draft.StructuredOutputMode);
         return true;
     }
 
@@ -1268,6 +1394,13 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        if (!aiProfile.SupportsImageInput)
+        {
+            ShowDiagnosticInputError(
+                "当前 AI 配置没有声明支持图片输入。请先核对服务商模型能力并勾选该选项。");
+            return;
+        }
+
         var apiKey = (AiProfilesList.SelectedItem as AiProfileDraft)?.ApiKey ?? string.Empty;
         if (string.IsNullOrWhiteSpace(apiKey) &&
             ProviderProfiles.RequiresApiKey(aiProfile))
@@ -1295,7 +1428,24 @@ public partial class SettingsWindow : Window
                                 GetImageMediaType(samplePath),
                                 "【测试图片】"),
                         ],
-                        RequireJsonObject: true),
+                        RequireJsonObject: true,
+                        JsonSchema: new AiJsonSchema(
+                            "papercraft_vision_probe",
+                            new Dictionary<string, object?>
+                            {
+                                ["type"] = "object",
+                                ["additionalProperties"] = false,
+                                ["properties"] = new Dictionary<string, object?>
+                                {
+                                    ["visible"] = new Dictionary<string, object?> { ["type"] = "boolean" },
+                                    ["summary"] = new Dictionary<string, object?>
+                                    {
+                                        ["type"] = "string",
+                                        ["maxLength"] = 20,
+                                    },
+                                },
+                                ["required"] = new[] { "visible", "summary" },
+                            })),
                     cancellationToken);
                 var transport = $"HTTP {(int)aiResult.StatusCode} ({aiResult.StatusCode})";
                 if (!string.IsNullOrEmpty(aiResult.RequestId))
@@ -1545,6 +1695,10 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
 {
     private bool _isFallback;
     private bool _isVisionOcr;
+    private bool _isTextOrganizer;
+    private bool _supportsImageInput;
+    private string _model;
+    private AiStructuredOutputMode _structuredOutputMode;
 
     private AiProfileDraft(
         string id,
@@ -1560,12 +1714,15 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
         string defaultPrompt,
         string apiKey,
         bool isFallback,
-        bool isVisionOcr)
+        bool isVisionOcr,
+        bool isTextOrganizer,
+        bool supportsImageInput,
+        AiStructuredOutputMode structuredOutputMode)
         : base(id, displayName, isDefault)
     {
         Protocol = protocol;
         BaseUrl = baseUrl;
-        Model = model;
+        _model = model;
         CredentialName = credentialName;
         TimeoutText = timeoutText;
         TemperatureText = temperatureText;
@@ -1574,13 +1731,30 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
         ApiKey = apiKey;
         _isFallback = isFallback;
         _isVisionOcr = isVisionOcr;
+        _isTextOrganizer = isTextOrganizer;
+        _supportsImageInput = supportsImageInput;
+        _structuredOutputMode = structuredOutputMode;
     }
 
     public AiProtocol Protocol { get; set; }
 
     public string BaseUrl { get; set; }
 
-    public string Model { get; set; }
+    public string Model
+    {
+        get => _model;
+        set
+        {
+            if (_model == value)
+            {
+                return;
+            }
+
+            _model = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RoleSummary));
+        }
+    }
 
     public string CredentialName { get; }
 
@@ -1593,6 +1767,48 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
     public string DefaultPrompt { get; set; }
 
     public string ApiKey { get; set; }
+
+    public AiStructuredOutputMode StructuredOutputMode
+    {
+        get => _structuredOutputMode;
+        set
+        {
+            if (_structuredOutputMode == value)
+            {
+                return;
+            }
+
+            _structuredOutputMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RoleSummary));
+        }
+    }
+
+    public string RoleSummary =>
+        $"{(string.IsNullOrWhiteSpace(Model) ? "未填写模型" : Model)} · " +
+        $"{(SupportsImageInput ? "可读图" : "仅文字")} · " +
+        StructuredOutputMode switch
+        {
+            AiStructuredOutputMode.JsonSchema => "JSON Schema",
+            AiStructuredOutputMode.JsonObject => "JSON Object",
+            _ => "提示词约束",
+        };
+
+    public bool SupportsImageInput
+    {
+        get => _supportsImageInput;
+        set
+        {
+            if (_supportsImageInput == value)
+            {
+                return;
+            }
+
+            _supportsImageInput = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RoleSummary));
+        }
+    }
 
     public bool IsFallback
     {
@@ -1624,13 +1840,28 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
         }
     }
 
+    public bool IsTextOrganizer
+    {
+        get => _isTextOrganizer;
+        set
+        {
+            if (_isTextOrganizer == value)
+            {
+                return;
+            }
+
+            _isTextOrganizer = value;
+            OnPropertyChanged();
+        }
+    }
+
     public static AiProfileDraft CreateNew(bool isDefault)
     {
         var id = $"ai-{Guid.NewGuid():N}";
         return new AiProfileDraft(
             id,
-            "新 AI 配置",
-            isDefault,
+            "新 AI 连接",
+            isDefault: false,
             AiProtocol.OpenAiChatCompletions,
             "https://api.openai.com/",
             string.Empty,
@@ -1641,7 +1872,10 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
             string.Empty,
             string.Empty,
             isFallback: false,
-            isVisionOcr: false);
+            isVisionOcr: false,
+            isTextOrganizer: isDefault,
+            supportsImageInput: false,
+            structuredOutputMode: AiStructuredOutputMode.JsonObject);
     }
 
     public static AiProfileDraft FromProfile(
@@ -1649,7 +1883,8 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
         string apiKey,
         bool isDefault,
         bool isFallback,
-        bool isVisionOcr) =>
+        bool isVisionOcr,
+        bool isTextOrganizer = false) =>
         new(
             profile.Id,
             profile.DisplayName,
@@ -1664,8 +1899,15 @@ internal sealed class AiProfileDraft : ProviderProfileDraft
             profile.DefaultPrompt ?? string.Empty,
             apiKey,
             isFallback,
-            isVisionOcr);
+            isVisionOcr,
+            isTextOrganizer,
+            profile.SupportsImageInput,
+            profile.StructuredOutputMode);
 }
+
+internal sealed record AiStructuredOutputModeOption(
+    AiStructuredOutputMode Value,
+    string Label);
 
 internal sealed class OcrProfileDraft : ProviderProfileDraft
 {

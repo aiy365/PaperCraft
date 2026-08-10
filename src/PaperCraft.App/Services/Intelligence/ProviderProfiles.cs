@@ -62,16 +62,33 @@ public static class ProviderProfiles
 
     public static AiProviderProfile QwenFlash(
         string credentialName,
-        string model = "qwen3.7-flash") =>
+        string model = "qwen3.6-flash") =>
         new(
             "qwen-flash",
-            "Qwen 3.7 Flash（备用）",
+            "Qwen 3.6 Flash（视觉·经济）",
             new Uri("https://dashscope.aliyuncs.com/compatible-mode/v1", UriKind.Absolute),
             model,
             AiProtocol.OpenAiChatCompletions,
             credentialName,
             Temperature: 0,
-            DefaultPrompt: null);
+            DefaultPrompt: null,
+            SupportsImageInput: true,
+            StructuredOutputMode: AiStructuredOutputMode.JsonObject);
+
+    public static AiProviderProfile QwenPlus(
+        string credentialName,
+        string model = "qwen3.7-plus") =>
+        new(
+            "qwen-plus",
+            "Qwen 3.7 Plus（视觉·高精度）",
+            new Uri("https://dashscope.aliyuncs.com/compatible-mode/v1", UriKind.Absolute),
+            model,
+            AiProtocol.OpenAiChatCompletions,
+            credentialName,
+            Temperature: 0,
+            DefaultPrompt: null,
+            SupportsImageInput: true,
+            StructuredOutputMode: AiStructuredOutputMode.JsonObject);
 
     public static AiProviderProfile QwenOcr(
         string credentialName,
@@ -84,7 +101,9 @@ public static class ProviderProfiles
             AiProtocol.OpenAiChatCompletions,
             credentialName,
             Temperature: 0,
-            MaxOutputTokens: 8192);
+            MaxOutputTokens: 8192,
+            SupportsImageInput: true,
+            StructuredOutputMode: AiStructuredOutputMode.PromptOnly);
 
     public static AiProviderProfile VolcanoArk(
         string credentialName,

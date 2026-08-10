@@ -75,6 +75,23 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <DataTemplate x:Key="AiRoleConnectionTemplate">
+            <Grid Margin="1,2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock FontWeight="SemiBold"
+                           Text="{Binding DisplayName}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Row="1"
+                           Margin="0,2,0,0"
+                           FontSize="11"
+                           Foreground="{StaticResource SettingsMutedBrush}"
+                           Text="{Binding RoleSummary}"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
         </ResourceDictionary>
     </Window.Resources>
 
@@ -403,10 +420,12 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="12" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="250" />
+                        <ColumnDefinition Width="300" />
                         <ColumnDefinition Width="12" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
@@ -444,6 +463,118 @@
                     </Border>
 
                     <Border Grid.Row="2"
+                            Grid.ColumnSpan="3"
+                            Padding="14,12"
+                            Background="#F8FAFC"
+                            BorderBrush="{StaticResource SettingsBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="150" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.ColumnSpan="9"
+                                       FontWeight="SemiBold"
+                                       Text="1  按任务选择连接" />
+                            <TextBlock Grid.Row="1"
+                                       Grid.ColumnSpan="9"
+                                       Margin="0,3,0,10"
+                                       FontSize="12"
+                                       Foreground="{StaticResource SettingsMutedBrush}"
+                                       Text="连接保存服务商参数；这里决定每个按钮实际调用哪一个连接。图片任务只列出已声明支持读图的连接。" />
+
+                            <StackPanel Grid.Row="2" Grid.Column="0">
+                                <TextBlock Height="26"
+                                           VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           Text="生成报销明细 · 主用" />
+                                <ComboBox x:Name="VisionPrimaryRoleCombo"
+                                          MinHeight="48"
+                                          ItemTemplate="{StaticResource AiRoleConnectionTemplate}"
+                                          SelectionChanged="VisionPrimaryRoleCombo_OnSelectionChanged" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="2" Grid.Column="2">
+                                <DockPanel Height="26">
+                                    <Button DockPanel.Dock="Right"
+                                            Padding="6,1"
+                                            MinHeight="22"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Content="清除"
+                                            ToolTip="不设置备用连接"
+                                            Click="ClearFallbackAiProfile_OnClick" />
+                                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="生成报销明细 · 备用" />
+                                </DockPanel>
+                                <ComboBox x:Name="VisionFallbackRoleCombo"
+                                          MinHeight="48"
+                                          ItemTemplate="{StaticResource AiRoleConnectionTemplate}"
+                                          SelectionChanged="VisionFallbackRoleCombo_OnSelectionChanged" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="2" Grid.Column="4">
+                                <TextBlock Height="26"
+                                           VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           Text="OCR 后整理文字" />
+                                <ComboBox x:Name="TextOrganizerRoleCombo"
+                                          MinHeight="48"
+                                          ItemTemplate="{StaticResource AiRoleConnectionTemplate}"
+                                          SelectionChanged="TextOrganizerRoleCombo_OnSelectionChanged" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="2" Grid.Column="6">
+                                <DockPanel Height="26">
+                                    <Button DockPanel.Dock="Right"
+                                            Padding="6,1"
+                                            MinHeight="22"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Content="清除"
+                                            ToolTip="清除后，“仅 OCR”使用传统 OCR"
+                                            Click="ClearVisionOcrAiProfile_OnClick" />
+                                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="仅 OCR" />
+                                </DockPanel>
+                                <ComboBox x:Name="VisionOcrRoleCombo"
+                                          MinHeight="48"
+                                          ItemTemplate="{StaticResource AiRoleConnectionTemplate}"
+                                          SelectionChanged="VisionOcrRoleCombo_OnSelectionChanged" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="2" Grid.Column="8">
+                                <TextBlock Height="26"
+                                           VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           Text="格式失败重试" />
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Margin="6,0,0,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{StaticResource SettingsMutedBrush}"
+                                               Text="次（0–2）" />
+                                    <TextBox x:Name="ReimbursementAiRetryCountBox"
+                                             MinHeight="48"
+                                             VerticalContentAlignment="Center"
+                                             TextAlignment="Center"
+                                             Text="1" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Row="4"
                             Grid.Column="0"
                             Padding="10"
                             Background="{StaticResource SettingsPanelBrush}"
@@ -455,11 +586,10 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <TextBlock Margin="2,0,0,10"
                                        FontWeight="SemiBold"
-                                       Text="AI Provider" />
+                                       Text="2  连接列表" />
                             <ListBox x:Name="AiProfilesList"
                                      Grid.Row="1"
                                      MinHeight="180"
@@ -475,17 +605,16 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="6,5">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
                                             <TextBlock VerticalAlignment="Center"
                                                        Text="{Binding DisplayName}"
                                                        TextTrimming="CharacterEllipsis" />
-                                            <StackPanel Grid.Column="1"
-                                                        Margin="8,0,0,0"
-                                                        Orientation="Horizontal"
-                                                        VerticalAlignment="Center">
+                                            <WrapPanel Grid.Row="1"
+                                                       Margin="0,4,0,0"
+                                                       VerticalAlignment="Center">
                                                 <Border Padding="7,2"
                                                         Background="#DBEAFE"
                                                         BorderBrush="#93C5FD"
@@ -495,7 +624,7 @@
                                                     <TextBlock FontSize="11"
                                                                FontWeight="SemiBold"
                                                                Foreground="#1D4ED8"
-                                                               Text="主用" />
+                                                               Text="图片主用" />
                                                 </Border>
                                                 <Border Margin="4,0,0,0"
                                                         Padding="7,2"
@@ -507,7 +636,7 @@
                                                     <TextBlock FontSize="11"
                                                                FontWeight="SemiBold"
                                                                Foreground="#7E22CE"
-                                                               Text="备用" />
+                                                               Text="图片备用" />
                                                 </Border>
                                                 <Border Margin="4,0,0,0"
                                                         Padding="7,2"
@@ -519,72 +648,50 @@
                                                     <TextBlock FontSize="11"
                                                                FontWeight="SemiBold"
                                                                Foreground="#15803D"
-                                                               Text="OCR" />
+                                                               Text="仅 OCR" />
                                                 </Border>
-                                            </StackPanel>
+                                                <Border Margin="4,0,0,0"
+                                                        Padding="7,2"
+                                                        Background="#FEF3C7"
+                                                        BorderBrush="#FCD34D"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Visibility="{Binding IsTextOrganizer, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#92400E"
+                                                               Text="文字整理" />
+                                                </Border>
+                                                <Border Margin="4,0,0,0"
+                                                        Padding="7,2"
+                                                        Background="#ECFDF5"
+                                                        BorderBrush="#6EE7B7"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Visibility="{Binding SupportsImageInput, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#047857"
+                                                               Text="视觉" />
+                                                </Border>
+                                            </WrapPanel>
                                         </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
                             <WrapPanel Grid.Row="2" Margin="0,10,0,0">
                                 <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="新增"
+                                        Content="新增连接"
                                         Click="AddAiProfile_OnClick" />
                                 <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="删除"
+                                        Content="删除连接"
                                         Click="DeleteAiProfile_OnClick" />
-                                <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="设为主用"
-                                        Click="SetDefaultAiProfile_OnClick" />
-                                <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="设为备用"
-                                        Click="SetFallbackAiProfile_OnClick" />
-                                <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="用于 OCR"
-                                        Click="SetVisionOcrAiProfile_OnClick" />
                             </WrapPanel>
-                            <Border Grid.Row="3"
-                                    Margin="0,10,0,0"
-                                    Padding="10"
-                                    Background="#F8FAFC"
-                                    BorderBrush="{StaticResource SettingsBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="7">
-                                <StackPanel>
-                                    <TextBlock FontWeight="SemiBold" Text="报销识别策略" />
-                                    <TextBlock Margin="0,4,0,8"
-                                               FontSize="12"
-                                               Foreground="{StaticResource SettingsMutedBrush}"
-                                               TextWrapping="Wrap"
-                                               Text="“生成报销明细”会把槽位图片交给主用 AI，失败后再切换备用；两者都必须由服务商明确支持图片输入。文本模型应通过“OCR 整理”处理已识别文字。仅 OCR 优先使用标记为 OCR 的视觉模型，未选择时使用传统 OCR。" />
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right"
-                                                Margin="8,0,0,0"
-                                                Padding="7,2"
-                                                MinHeight="25"
-                                                Style="{StaticResource SubtleButtonStyle}"
-                                                Content="清除 OCR 角色"
-                                                Click="ClearVisionOcrAiProfile_OnClick" />
-                                        <TextBlock Margin="0,0,8,0"
-                                                   VerticalAlignment="Center"
-                                                   Text="格式重试" />
-                                        <TextBox x:Name="ReimbursementAiRetryCountBox"
-                                                 Width="42"
-                                                 Margin="0"
-                                                 TextAlignment="Center"
-                                                 Text="1" />
-                                        <TextBlock Margin="6,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{StaticResource SettingsMutedBrush}"
-                                                   Text="次（0–2）" />
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
                         </Grid>
                     </Border>
 
                     <Border x:Name="AiEditorPanel"
-                            Grid.Row="2"
+                            Grid.Row="4"
                             Grid.Column="2"
                             Padding="14"
                             BorderBrush="{StaticResource SettingsBorderBrush}"
@@ -611,12 +718,14 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Grid.Row="0"
                                            Grid.ColumnSpan="2"
                                            Style="{StaticResource SectionTitleStyle}"
-                                           Text="Provider 参数" />
+                                           Text="3  当前连接参数" />
 
                                 <TextBlock Grid.Row="1"
                                            Style="{StaticResource FieldLabelStyle}"
@@ -628,7 +737,7 @@
 
                                 <TextBlock Grid.Row="2"
                                            Style="{StaticResource FieldLabelStyle}"
-                                           Text="协议 / Provider" />
+                                           Text="接口协议" />
                                 <ComboBox x:Name="AiProtocolCombo"
                                           Grid.Row="2"
                                           Grid.Column="1"
@@ -650,12 +759,33 @@
                                 <TextBox Grid.Row="4"
                                          Grid.Column="1"
                                          Style="{StaticResource FieldEditorStyle}"
-                                         Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}" />
+                                          Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}" />
 
                                 <TextBlock Grid.Row="5"
                                            Style="{StaticResource FieldLabelStyle}"
+                                           Text="输入能力" />
+                                <CheckBox Grid.Row="5"
+                                          Grid.Column="1"
+                                          Margin="0,2,0,12"
+                                          VerticalAlignment="Center"
+                                          Content="支持图片输入（已按服务商文档核对）"
+                                          IsChecked="{Binding SupportsImageInput, Mode=TwoWay}" />
+
+                                <TextBlock Grid.Row="6"
+                                           Style="{StaticResource FieldLabelStyle}"
+                                           Text="结构化输出" />
+                                <ComboBox x:Name="AiStructuredOutputModeCombo"
+                                          Grid.Row="6"
+                                          Grid.Column="1"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          Style="{StaticResource FieldEditorStyle}"
+                                          SelectedValue="{Binding StructuredOutputMode, Mode=TwoWay}" />
+
+                                <TextBlock Grid.Row="7"
+                                           Style="{StaticResource FieldLabelStyle}"
                                            Text="API Key" />
-                                <StackPanel Grid.Row="5" Grid.Column="1">
+                                <StackPanel Grid.Row="7" Grid.Column="1">
                                     <PasswordBox x:Name="AiApiKeyBox"
                                                  Style="{StaticResource FieldEditorStyle}"
                                                  PasswordChanged="AiApiKeyBox_OnPasswordChanged" />
@@ -665,35 +795,35 @@
                                                Text="已掩码显示，保存后仅以 Windows 加密密文落盘。" />
                                 </StackPanel>
 
-                                <TextBlock Grid.Row="6"
+                                <TextBlock Grid.Row="8"
                                            Style="{StaticResource FieldLabelStyle}"
                                            Text="超时（秒）" />
-                                <TextBox Grid.Row="6"
+                                <TextBox Grid.Row="8"
                                          Grid.Column="1"
                                          Style="{StaticResource FieldEditorStyle}"
                                          Text="{Binding TimeoutText, UpdateSourceTrigger=PropertyChanged}" />
 
-                                <TextBlock Grid.Row="7"
+                                <TextBlock Grid.Row="9"
                                            Style="{StaticResource FieldLabelStyle}"
                                            Text="温度" />
-                                <TextBox Grid.Row="7"
+                                <TextBox Grid.Row="9"
                                          Grid.Column="1"
                                          Style="{StaticResource FieldEditorStyle}"
                                          Text="{Binding TemperatureText, UpdateSourceTrigger=PropertyChanged}" />
 
-                                <TextBlock Grid.Row="8"
+                                <TextBlock Grid.Row="10"
                                            Style="{StaticResource FieldLabelStyle}"
                                            Text="输出长度（Token）" />
-                                <TextBox Grid.Row="8"
+                                <TextBox Grid.Row="10"
                                          Grid.Column="1"
                                          Style="{StaticResource FieldEditorStyle}"
                                          Text="{Binding MaxOutputTokensText, UpdateSourceTrigger=PropertyChanged}" />
 
-                                <TextBlock Grid.Row="9"
+                                <TextBlock Grid.Row="11"
                                            VerticalAlignment="Top"
                                            Style="{StaticResource FieldLabelStyle}"
                                            Text="默认提示词" />
-                                <TextBox Grid.Row="9"
+                                <TextBox Grid.Row="11"
                                          Grid.Column="1"
                                          MinHeight="82"
                                          Margin="0,0,0,6"
@@ -704,14 +834,14 @@
                                          VerticalScrollBarVisibility="Auto"
                                          Text="{Binding DefaultPrompt, UpdateSourceTrigger=PropertyChanged}" />
 
-                                <TextBlock Grid.Row="10"
+                                <TextBlock Grid.Row="12"
                                            Grid.ColumnSpan="2"
                                            Margin="0,4,0,0"
                                            Foreground="{StaticResource SettingsMutedBrush}"
                                            TextWrapping="Wrap"
                                            Text="AI 连接测试最多输出 16 Token；链路测试最多发送 OCR 的前 2000 个字符并输出 64 Token。只有点击测试按钮后才会请求服务。" />
 
-                                <Border Grid.Row="11"
+                                <Border Grid.Row="13"
                                         Grid.ColumnSpan="2"
                                         Margin="0,14,0,0"
                                         Padding="14"

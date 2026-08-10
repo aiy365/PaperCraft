@@ -76,6 +76,31 @@ public sealed class ReimbursementBatchItemsTests
         Assert.Equal(1, row.ReprintCount);
     }
 
+    [Fact]
+    public void EditItem_ExplainsWhenManualEntryHasNoArchivedEvidence()
+    {
+        var item = new ReimbursementBatchEditItem(CreateEntry(8, "260508", "人工费用 260508"));
+
+        Assert.False(item.HasEvidenceFile);
+        Assert.Null(item.EvidencePreview);
+        Assert.Contains("没有绑定归档凭证", item.EvidenceStatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EditItem_ExplainsWhenArchivedEvidenceFileWasMoved()
+    {
+        var missingPath = Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.png");
+        var entry = CreateEntry(9, "260509", "历史费用 260509") with
+        {
+            ArchivedEvidencePath = missingPath,
+        };
+        var item = new ReimbursementBatchEditItem(entry);
+
+        Assert.False(item.HasEvidenceFile);
+        Assert.Equal(Path.GetFileName(missingPath), item.EvidenceFileName);
+        Assert.Contains("已不存在", item.EvidenceStatusText, StringComparison.Ordinal);
+    }
+
     private static ReimbursementEntry CreateEntry(int number, string dateText, string summary) =>
         new(
             Guid.NewGuid(),

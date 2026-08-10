@@ -25,8 +25,16 @@ public sealed class AiClientTests
         });
         using var httpClient = new HttpClient(handler);
 
+        var profile = new AiProviderProfile(
+            "claude-vision",
+            "Claude Vision",
+            new Uri("https://api.anthropic.com/"),
+            "claude-vision-model",
+            AiProtocol.AnthropicMessages,
+            "anthropic",
+            SupportsImageInput: true);
         var result = await new AiClient(httpClient).SendPromptAsync(
-            ProviderProfiles.MiniMaxTokenPlan("minimax"),
+            profile,
             "key",
             new AiPrompt(
                 "读取图片",
@@ -34,6 +42,93 @@ public sealed class AiClientTests
                 RequireJsonObject: true));
 
         Assert.Equal("{\"entries\":[]}", result.Text);
+    }
+
+    [Fact]
+    public async Task MiniMaxTokenPlan_RejectsImageInputBeforeSendingRequest()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) =>
+            throw new InvalidOperationException("HTTP request must not be sent."));
+        using var httpClient = new HttpClient(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AiClient(httpClient).SendPromptAsync(
+                ProviderProfiles.MiniMaxTokenPlan("minimax"),
+                "key",
+                new AiPrompt(
+                    "读取图片",
+                    Images: [new AiImageInput([1, 2, 3], "【图片】")])));
+
+        Assert.Contains("未声明支持图片输入", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnthropicMessages_WritesStrictJsonSchemaForDirectClaude()
+    {
+        var handler = new FakeHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(
+                await request.Content!.ReadAsStringAsync(cancellationToken));
+            var format = body.RootElement
+                .GetProperty("output_config")
+                .GetProperty("format");
+            Assert.Equal("json_schema", format.GetProperty("type").GetString());
+            Assert.Equal("object", format.GetProperty("schema").GetProperty("type").GetString());
+            return FakeHttpMessageHandler.JsonResponse(
+                """{"content":[{"type":"text","text":"{\"entries\":[]}"}]}""");
+        });
+        using var httpClient = new HttpClient(handler);
+        var profile = new AiProviderProfile(
+            "claude",
+            "Claude",
+            new Uri("https://api.anthropic.com/"),
+            "claude-model",
+            AiProtocol.AnthropicMessages,
+            "anthropic",
+            SupportsImageInput: true,
+            StructuredOutputMode: AiStructuredOutputMode.JsonSchema);
+
+        await new AiClient(httpClient).SendPromptAsync(
+            profile,
+            "key",
+            new AiPrompt(
+                "输出报销明细",
+                RequireJsonObject: true,
+                JsonSchema: ReimbursementJsonSchema.Create()));
+    }
+
+    [Fact]
+    public async Task OpenAiResponses_WritesStrictJsonSchemaFormat()
+    {
+        var handler = new FakeHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(
+                await request.Content!.ReadAsStringAsync(cancellationToken));
+            var format = body.RootElement.GetProperty("text").GetProperty("format");
+            Assert.Equal("json_schema", format.GetProperty("type").GetString());
+            Assert.Equal("papercraft_reimbursement_entries", format.GetProperty("name").GetString());
+            Assert.True(format.GetProperty("strict").GetBoolean());
+            return FakeHttpMessageHandler.JsonResponse(
+                """{"output_text":"{\"entries\":[]}"}""");
+        });
+        using var httpClient = new HttpClient(handler);
+        var profile = new AiProviderProfile(
+            "openai",
+            "OpenAI",
+            new Uri("https://api.openai.com/v1"),
+            "vision-model",
+            AiProtocol.OpenAiResponses,
+            "openai",
+            SupportsImageInput: true,
+            StructuredOutputMode: AiStructuredOutputMode.JsonSchema);
+
+        await new AiClient(httpClient).SendPromptAsync(
+            profile,
+            "key",
+            new AiPrompt(
+                "输出报销明细",
+                RequireJsonObject: true,
+                JsonSchema: ReimbursementJsonSchema.Create()));
     }
 
     [Fact]

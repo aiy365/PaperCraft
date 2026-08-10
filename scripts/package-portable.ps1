@@ -63,6 +63,15 @@ try {
         Join-Path -Path $stagingDirectory -ChildPath 'README.md')
     Copy-Item -LiteralPath LICENSE -Destination (
         Join-Path -Path $stagingDirectory -ChildPath 'LICENSE')
+    $packagedDocsDirectory = Join-Path -Path $stagingDirectory -ChildPath 'docs'
+    $packagedImagesDirectory = Join-Path -Path $packagedDocsDirectory -ChildPath 'images'
+    New-Item -ItemType Directory -Path $packagedImagesDirectory -Force | Out-Null
+    Copy-Item -LiteralPath docs\AI_CONFIGURATION.md -Destination (
+        Join-Path -Path $packagedDocsDirectory -ChildPath 'AI_CONFIGURATION.md')
+    Copy-Item -LiteralPath docs\images\papercraft-main-v0.1.0.png -Destination (
+        Join-Path -Path $packagedImagesDirectory -ChildPath 'papercraft-main-v0.1.0.png')
+    Copy-Item -LiteralPath docs\images\papercraft-social-preview.png -Destination (
+        Join-Path -Path $packagedImagesDirectory -ChildPath 'papercraft-social-preview.png')
 
     $forbiddenExtensions = @(
         '.cs',

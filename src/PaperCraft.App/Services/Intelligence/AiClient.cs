@@ -262,6 +262,20 @@ public sealed class AiClient
             },
         };
         AddOptionalValues(body, prompt);
+        if (prompt.RequireJsonObject &&
+            profile.StructuredOutputMode == AiStructuredOutputMode.JsonSchema)
+        {
+            var schema = GetRequiredJsonSchema(prompt);
+            body["output_config"] = new Dictionary<string, object?>
+            {
+                ["format"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "json_schema",
+                    ["schema"] = schema.Schema,
+                },
+            };
+        }
+
         return body;
     }
 
@@ -328,11 +342,17 @@ public sealed class AiClient
             body["temperature"] = prompt.Temperature;
         }
 
-        if (prompt.RequireJsonObject)
+        if (prompt.RequireJsonObject &&
+            profile.StructuredOutputMode != AiStructuredOutputMode.PromptOnly)
         {
-            body["response_format"] = new Dictionary<string, object?>
+            body["response_format"] = profile.StructuredOutputMode switch
             {
-                ["type"] = "json_object",
+                AiStructuredOutputMode.JsonObject => new Dictionary<string, object?>
+                {
+                    ["type"] = "json_object",
+                },
+                AiStructuredOutputMode.JsonSchema => CreateChatJsonSchemaFormat(GetRequiredJsonSchema(prompt)),
+                _ => throw new ArgumentOutOfRangeException(nameof(profile), profile.StructuredOutputMode, null),
             };
         }
 
@@ -395,19 +415,51 @@ public sealed class AiClient
             body["temperature"] = prompt.Temperature;
         }
 
-        if (prompt.RequireJsonObject)
+        if (prompt.RequireJsonObject &&
+            profile.StructuredOutputMode != AiStructuredOutputMode.PromptOnly)
         {
             body["text"] = new Dictionary<string, object?>
             {
-                ["format"] = new Dictionary<string, object?>
+                ["format"] = profile.StructuredOutputMode switch
                 {
-                    ["type"] = "json_object",
+                    AiStructuredOutputMode.JsonObject => new Dictionary<string, object?>
+                    {
+                        ["type"] = "json_object",
+                    },
+                    AiStructuredOutputMode.JsonSchema => CreateResponsesJsonSchemaFormat(GetRequiredJsonSchema(prompt)),
+                    _ => throw new ArgumentOutOfRangeException(nameof(profile), profile.StructuredOutputMode, null),
                 },
             };
         }
 
         return body;
     }
+
+    private static Dictionary<string, object?> CreateChatJsonSchemaFormat(AiJsonSchema schema) =>
+        new()
+        {
+            ["type"] = "json_schema",
+            ["json_schema"] = new Dictionary<string, object?>
+            {
+                ["name"] = schema.Name,
+                ["strict"] = true,
+                ["schema"] = schema.Schema,
+            },
+        };
+
+    private static Dictionary<string, object?> CreateResponsesJsonSchemaFormat(AiJsonSchema schema) =>
+        new()
+        {
+            ["type"] = "json_schema",
+            ["name"] = schema.Name,
+            ["strict"] = true,
+            ["schema"] = schema.Schema,
+        };
+
+    private static AiJsonSchema GetRequiredJsonSchema(AiPrompt prompt) =>
+        prompt.JsonSchema ?? throw new ArgumentException(
+            "The selected AI provider requires a JSON Schema for structured output.",
+            nameof(prompt));
 
     private static void AddOptionalValues(
         Dictionary<string, object?> body,
@@ -750,6 +802,12 @@ public sealed class AiClient
 
         if (prompt.Images is not null)
         {
+            if (prompt.Images.Count > 0 && !profile.SupportsImageInput)
+            {
+                throw new InvalidOperationException(
+                    $"AI 配置“{profile.DisplayName}”未声明支持图片输入。请在设置中核对模型能力并运行 AI 读图测试。");
+            }
+
             foreach (var image in prompt.Images)
             {
                 ArgumentNullException.ThrowIfNull(image);
@@ -768,6 +826,15 @@ public sealed class AiClient
                     throw new ArgumentException("AI image label is required.", nameof(prompt));
                 }
             }
+        }
+
+        if (prompt.RequireJsonObject &&
+            profile.StructuredOutputMode == AiStructuredOutputMode.JsonSchema &&
+            prompt.JsonSchema is null)
+        {
+            throw new ArgumentException(
+                "A JSON Schema is required by the selected AI provider configuration.",
+                nameof(prompt));
         }
     }
 }

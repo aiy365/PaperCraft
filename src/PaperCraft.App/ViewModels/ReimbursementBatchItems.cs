@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.IO;
 using System.Text.RegularExpressions;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using PaperCraft.Core;
 
 namespace PaperCraft.App.ViewModels;
@@ -151,6 +154,9 @@ public sealed class ReimbursementBatchRowViewModel
 
 public sealed class ReimbursementBatchEditItem
 {
+    private ImageSource? _evidencePreview;
+    private bool _evidencePreviewLoaded;
+
     public ReimbursementBatchEditItem(ReimbursementEntry entry)
     {
         Original = entry ?? throw new ArgumentNullException(nameof(entry));
@@ -172,6 +178,72 @@ public sealed class ReimbursementBatchEditItem
     public string AttachmentCountText { get; set; }
 
     public string AmountText { get; set; }
+
+    public string EvidenceFileName => string.IsNullOrWhiteSpace(Original.ArchivedEvidencePath)
+        ? string.Empty
+        : Path.GetFileName(Original.ArchivedEvidencePath);
+
+    public bool HasEvidenceFile =>
+        !string.IsNullOrWhiteSpace(Original.ArchivedEvidencePath) &&
+        File.Exists(Original.ArchivedEvidencePath);
+
+    public string EvidenceStatusText
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Original.ArchivedEvidencePath))
+            {
+                return "该项目没有绑定归档凭证，可能是人工录入或历史导入记录。";
+            }
+
+            return File.Exists(Original.ArchivedEvidencePath)
+                ? "归档凭证"
+                : "归档凭证文件已不存在，请检查归档目录或备份。";
+        }
+    }
+
+    public ImageSource? EvidencePreview
+    {
+        get
+        {
+            if (_evidencePreviewLoaded)
+            {
+                return _evidencePreview;
+            }
+
+            _evidencePreviewLoaded = true;
+            if (!HasEvidenceFile)
+            {
+                return null;
+            }
+
+            try
+            {
+                using var stream = new FileStream(
+                    Original.ArchivedEvidencePath!,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+                // The manager shows this image in a large evidence tooltip. Keep enough
+                // source pixels for high-DPI displays while still bounding cached memory.
+                bitmap.DecodePixelWidth = 2000;
+                bitmap.StreamSource = stream;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                _evidencePreview = bitmap;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException)
+            {
+                _evidencePreview = null;
+            }
+
+            return _evidencePreview;
+        }
+    }
 
     public bool TryCreateReplacement(out ReimbursementEntry replacement, out string error)
     {

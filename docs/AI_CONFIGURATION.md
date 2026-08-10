@@ -8,24 +8,37 @@ PaperCraft 不绑定、代售或转售任何 OCR / AI 服务，也没有会员�
 
 | 你点击的功能 | 实际链路 | 对模型的要求 |
 | --- | --- | --- |
-| 生成报销明细 | 槽位可见图片 → AI → PaperCraft JSON | 主用和备用 AI 都必须明确支持图片输入与结构化 JSON |
-| OCR 整理 | 已有 OCR 文字 → AI → PaperCraft JSON | 纯文本模型即可，不需要视觉能力 |
-| 仅 OCR | 视觉 OCR AI；未指定时使用传统 OCR | 视觉 AI 必须支持图片；传统 OCR 使用 Windows 或腾讯云配置 |
+| 生成报销明细 | 槽位可见图片 → 图片整理主用（失败后才用备用）→ PaperCraft JSON | 两个角色都必须明确支持图片输入与结构化 JSON |
+| OCR 整理 | 已有 OCR 文字 → OCR 文字整理 → PaperCraft JSON | 纯文本模型即可，不需要视觉能力 |
+| 仅 OCR | “仅 OCR”连接；留空时使用传统 OCR | AI 连接必须支持图片；传统 OCR 使用 Windows 或腾讯云配置 |
 
 “接口兼容 OpenAI 或 Anthropic”只说明请求格式兼容，不代表模型一定能看图片。必须以服务商当前官方文档中该模型、该端点的能力为准。
+
+PaperCraft 不再根据模型名称猜测能力。每个 AI 连接都必须显式勾选“支持图片输入”；没有声明的连接仍可整理 OCR 文字，但“生成报销明细”和视觉 OCR 会在请求发出前阻止它上传图片。这个勾选代表使用者已经核对官方文档并完成读图测试，不是 PaperCraft 对第三方模型的永久保证。
 
 ### 关于 MiniMax Anthropic 兼容接口
 
 MiniMax 当前官方 Anthropic 兼容接口文档明确将 `image` 和 `document` 输入列为不支持。因此它可以在“OCR 整理”中处理已经识别出的文字，但不应作为“生成报销明细”的直接读图主用 / 备用连接，也不应标记为视觉 OCR。模型名称同样应以控制台和当前官方模型列表为准，不要仅凭旧预设猜测。
 
+## 连接与任务是两件事
+
+- “连接列表”只保存服务商、协议、Base URL、模型、Key 和能力声明；一个连接可以被多个任务复用。
+- “按任务选择连接”决定各按钮实际调用谁。先建立连接，再分配任务，不要把“主用”写进连接名称。
+- 图片整理主用、图片整理备用和仅 OCR 的下拉框只显示已勾选“支持图片输入”的连接。
+- OCR 文字整理可以选择任意连接；选择 MiniMax 等纯文本模型不会把图片发送给它。
+- 仅 OCR 留空表示使用“传统 OCR”页里选中的 Windows / 腾讯云 OCR，并不是功能失效。
+
 ## 推荐组合
 
 ### 方案 A：视觉模型直接整理
 
-- 主用 AI：支持图片输入和 JSON 的视觉模型。
-- 备用 AI：另一个支持图片输入和 JSON 的视觉模型。
-- 视觉 OCR：可选；用于“仅 OCR”。
+- 图片整理主用：推荐 `qwen3.7-plus` 等明确支持图片输入和结构化输出的视觉模型。
+- 图片整理备用：可使用 `qwen3.6-flash` 等成本更低的视觉模型。
+- 仅 OCR：可选；选择视觉 OCR 模型，或留空改用传统 OCR。
+- OCR 文字整理：可使用 MiniMax 等稳定文本模型。
 - 适合手机付款页、订单详情、截图和多槽位去重。
+
+截至本文更新时，阿里云公开视觉模型表明确列出 `qwen3.7-plus`、`qwen3.6-plus`、`qwen3.6-flash` 和 Qwen3-VL 系列。不要把名称相近但未列入视觉模型表的模型（例如公开资料无法确认的 `qwen3.7-flash`）直接标记为支持图片；专属 MaaS 别名也必须以对应工作空间的模型卡和实测为准。
 
 ### 方案 B：OCR 后交给文本模型整理
 
@@ -48,6 +61,8 @@ MiniMax 当前官方 Anthropic 兼容接口文档明确将 `image` 和 `document
 | 协议 | 按服务商文档选择 Anthropic Messages、OpenAI Chat Completions 或 OpenAI Responses | 只看品牌，不看实际端点协议 |
 | Base URL | 填服务根路径；PaperCraft 会按协议补 `/v1/messages`、`/chat/completions` 或 `/responses` | 把完整接口重复填写两次，或漏掉服务商要求的版本路径 |
 | 模型 | 填控制台显示的精确模型 ID | 使用宣传名称、旧型号或自己猜出的名称 |
+| 输入能力 | 仅在官方文档明确支持图片，并完成读图测试后勾选 | 因为端点“兼容 OpenAI / Anthropic”就勾选 |
+| 结构化输出 | Qwen 等兼容接口通常选 `JSON Object`；OpenAI / Claude 直连且明确支持严格 Schema 时选 `JSON Schema`；不支持传输层约束时选“仅提示词约束” | 向不支持 Schema 的兼容端点强行发送严格参数，导致 400 |
 | API Key | 在 PaperCraft 内填写；保存后由 Windows DPAPI 按当前用户加密 | 把 Key 粘贴到聊天、截图、Issue 或 Git 仓库 |
 | 超时 | 建议从 90 秒开始；大图或推理模型可适当增加 | 太短导致图片上传后还未返回就超时 |
 | 温度 | 报销整理建议 `0` | 较高温度会增加字段格式漂移 |
@@ -90,10 +105,10 @@ PaperCraft 会再次校验 JSON，而不是直接信任模型：
 ## 安全配置步骤
 
 1. 在“设置 → AI 配置”填写协议、Base URL 和模型，最后在软件内输入 Key。
-2. 设置主用、备用和可选 OCR 角色。直接读图的角色必须确认支持图片。
+2. 在页面上方“按任务选择连接”分别设置图片整理主用、图片整理备用、OCR 文字整理和仅 OCR。直接读图的三个角色必须确认支持图片。
 3. 保存设置。
 4. 到“连接诊断”先运行 AI 连接测试。该测试只能证明鉴权和文本请求可用，不能证明模型能看图。
-5. 使用不含敏感信息的样图运行 AI 读图测试。
+5. 核对官方模型能力，勾选“支持图片输入”，再使用不含敏感信息的样图运行 AI 读图测试。摘要必须与图片真实内容一致，仅返回合法 JSON 不算通过。
 6. 再运行 OCR → AI 完整链路测试，确认 JSON 可被 PaperCraft 接受。
 7. 最后才用真实凭证。任何付费调用都只应由用户明确点击触发。
 
@@ -137,3 +152,8 @@ AI 助手应遵守以下边界：
 - [MiniMax Anthropic API 兼容说明](https://platform.minimaxi.com/docs/api-reference/text-anthropic-api)
 - [MiniMax 文本生成与当前模型](https://platform.minimaxi.com/docs/guides/text-generation)
 - [MiniMax API 常见问题与密钥安全](https://platform.minimaxi.com/docs/faq/about-apis)
+- [阿里云百炼视觉模型与结构化输出能力](https://help.aliyun.com/zh/model-studio/vision-model/)
+- [阿里云百炼 JSON 结构化输出](https://help.aliyun.com/zh/model-studio/qwen-structured-output)
+- [OpenAI 模型输入与 Structured Outputs](https://developers.openai.com/api/docs/models/compare)
+- [Claude Vision](https://platform.claude.com/docs/en/build-with-claude/vision)
+- [Claude Structured Outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)

@@ -245,7 +245,7 @@
                         <TextBlock x:Name="AppVersionText"
                                    FontSize="12"
                                    Foreground="{StaticResource MutedInkBrush}"
-                                   Text="v0.2.8" />
+                                   Text="v0.2.9" />
                     </Border>
                 </StackPanel>
             </DockPanel>

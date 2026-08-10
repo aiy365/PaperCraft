@@ -15,6 +15,31 @@ namespace PaperCraft.Tests.App;
 
 public sealed class ReimbursementManagerViewTests
 {
+    [Theory]
+    [InlineData(1920, 1080, 1190.4, 691.2)]
+    [InlineData(1366, 768, 846.92, 491.52)]
+    public void EvidencePreview_UsesMostOfScreenWithoutCoveringIt(
+        double screenWidth,
+        double screenHeight,
+        double expectedWidth,
+        double expectedHeight)
+    {
+        var size = ReimbursementManagerView.CalculateEvidencePreviewSize(screenWidth, screenHeight);
+
+        Assert.Equal(expectedWidth, size.Width, precision: 2);
+        Assert.Equal(expectedHeight, size.Height, precision: 2);
+        Assert.InRange(size.Height / screenHeight, 0.50, 0.80);
+        Assert.InRange(size.Width / screenWidth, 0.55, 0.72);
+    }
+
+    [Fact]
+    public void EvidencePreview_FallsBackWhenWorkAreaIsUnavailable()
+    {
+        var size = ReimbursementManagerView.CalculateEvidencePreviewSize(double.NaN, 0);
+
+        Assert.Equal(new Size(720, 480), size);
+    }
+
     [Fact]
     public void BatchCardTemplate_MeasuresReadOnlyViewModelBindings()
     {

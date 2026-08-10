@@ -81,6 +81,11 @@
             <Setter Property="Background" Value="White" />
             <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="650" />
+            <Setter Property="ToolTipService.BetweenShowDelay" Value="100" />
+            <Setter Property="ToolTipService.ShowDuration" Value="30000" />
+            <EventSetter Event="MouseEnter" Handler="DetailRow_OnMouseEnter" />
+            <EventSetter Event="MouseLeave" Handler="DetailRow_OnMouseLeave" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{StaticResource SurfaceLowBrush}" />

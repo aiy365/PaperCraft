@@ -763,7 +763,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool EnsureDefaultProfiles(ApplicationSettings settings)
+    internal static bool EnsureDefaultProfiles(ApplicationSettings settings)
     {
         var changed = false;
         if (!double.IsFinite(settings.CustomPaperWidthMm) ||
@@ -844,6 +844,12 @@ public partial class MainWindow : Window
 
         if (settings.AiProviders.Count == 0)
         {
+            var qwenPlus = ProviderProfiles.QwenPlus("qwen-compatible");
+            var qwenFlash = ProviderProfiles.QwenFlash("qwen-compatible");
+            var qwenOcr = ProviderProfiles.QwenOcr("qwen-compatible");
+            settings.AiProviders.Add(qwenPlus);
+            settings.AiProviders.Add(qwenFlash);
+            settings.AiProviders.Add(qwenOcr);
             settings.AiProviders.Add(ProviderProfiles.MiniMaxTokenPlanChina("minimax-token-plan"));
             settings.AiProviders.Add(new AiProviderProfile(
                 "local-openai",
@@ -856,23 +862,72 @@ public partial class MainWindow : Window
             settings.AiProviders.Add(ProviderProfiles.VolcanoArk(
                 "volcano-ark",
                 "请在设置中填写 Endpoint ID"));
-            settings.SelectedAiProviderId = settings.AiProviders[0].Id;
+            settings.SelectedAiProviderId = qwenPlus.Id;
+            settings.FallbackAiProviderId = qwenFlash.Id;
+            settings.TextOrganizerAiProviderId = settings.AiProviders
+                .First(profile => string.Equals(profile.Id, "minimax-token-plan-cn", StringComparison.Ordinal))
+                .Id;
+            settings.VisionOcrAiProviderId = qwenOcr.Id;
             changed = true;
         }
 
-        var qwenFlash = settings.AiProviders.FirstOrDefault(profile =>
-            profile.Model.Contains("qwen3.7-flash", StringComparison.OrdinalIgnoreCase));
-        if (qwenFlash is null)
+        for (var index = 0; index < settings.AiProviders.Count; index++)
         {
-            qwenFlash = ProviderProfiles.QwenFlash("qwen-compatible");
-            settings.AiProviders.Add(qwenFlash);
-            changed = true;
+            var profile = settings.AiProviders[index];
+            if (string.Equals(profile.Id, "qwen-flash", StringComparison.Ordinal) &&
+                string.Equals(profile.Model, "qwen3.7-flash", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(profile.BaseUri.IdnHost, "dashscope.aliyuncs.com", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.AiProviders[index] = profile with
+                {
+                    DisplayName = "Qwen 3.6 Flash（视觉·经济）",
+                    Model = "qwen3.6-flash",
+                    SupportsImageInput = true,
+                    StructuredOutputMode = AiStructuredOutputMode.JsonObject,
+                };
+                changed = true;
+            }
+            else if (string.Equals(profile.Id, "qwen-plus", StringComparison.Ordinal) &&
+                     !profile.SupportsImageInput)
+            {
+                settings.AiProviders[index] = profile with { SupportsImageInput = true };
+                changed = true;
+            }
+            else if (string.Equals(profile.Id, "qwen-ocr", StringComparison.Ordinal) &&
+                     !profile.SupportsImageInput)
+            {
+                settings.AiProviders[index] = profile with
+                {
+                    SupportsImageInput = true,
+                    StructuredOutputMode = AiStructuredOutputMode.PromptOnly,
+                };
+                changed = true;
+            }
         }
 
-        if (!settings.AiProviders.Any(profile =>
-                profile.Model.Contains("qwen3.5-ocr", StringComparison.OrdinalIgnoreCase)))
+        // Older settings used one "selected AI" for both image recognition and OCR text
+        // organization. Upgrade provider capabilities first, then split those two tasks.
+        if (string.IsNullOrWhiteSpace(settings.TextOrganizerAiProviderId))
         {
-            settings.AiProviders.Add(ProviderProfiles.QwenOcr(qwenFlash.CredentialName));
+            settings.TextOrganizerAiProviderId = settings.SelectedAiProviderId;
+            var selectedProfile = settings.AiProviders.FirstOrDefault(profile =>
+                string.Equals(profile.Id, settings.SelectedAiProviderId, StringComparison.Ordinal));
+            if (selectedProfile is not null && !selectedProfile.SupportsImageInput)
+            {
+                var visualPrimary = settings.AiProviders.FirstOrDefault(profile =>
+                                        string.Equals(profile.Id, settings.FallbackAiProviderId, StringComparison.Ordinal) &&
+                                        profile.SupportsImageInput) ??
+                                    settings.AiProviders.FirstOrDefault(profile =>
+                                        profile.SupportsImageInput &&
+                                        !string.Equals(profile.Id, settings.VisionOcrAiProviderId, StringComparison.Ordinal));
+                settings.SelectedAiProviderId = visualPrimary?.Id;
+                settings.FallbackAiProviderId = settings.AiProviders.FirstOrDefault(profile =>
+                        profile.SupportsImageInput &&
+                        !string.Equals(profile.Id, visualPrimary?.Id, StringComparison.Ordinal) &&
+                        !string.Equals(profile.Id, settings.VisionOcrAiProviderId, StringComparison.Ordinal))
+                    ?.Id;
+            }
+
             changed = true;
         }
 
@@ -900,12 +955,27 @@ public partial class MainWindow : Window
         }
 
         if (!settings.AiProviders.Any(profile =>
+                profile.SupportsImageInput &&
                 string.Equals(
                     profile.Id,
                     settings.SelectedAiProviderId,
                     StringComparison.Ordinal)))
         {
-            settings.SelectedAiProviderId = settings.AiProviders.FirstOrDefault()?.Id;
+            settings.SelectedAiProviderId = settings.AiProviders
+                .FirstOrDefault(profile =>
+                    profile.SupportsImageInput &&
+                    !string.Equals(profile.Id, settings.VisionOcrAiProviderId, StringComparison.Ordinal))
+                ?.Id;
+            changed = true;
+        }
+
+        if (!settings.AiProviders.Any(profile =>
+                string.Equals(
+                    profile.Id,
+                    settings.TextOrganizerAiProviderId,
+                    StringComparison.Ordinal)))
+        {
+            settings.TextOrganizerAiProviderId = settings.AiProviders.FirstOrDefault()?.Id;
             changed = true;
         }
 
@@ -917,18 +987,24 @@ public partial class MainWindow : Window
             string.Equals(
                 settings.FallbackAiProviderId,
                 settings.SelectedAiProviderId,
+                StringComparison.Ordinal) ||
+            string.Equals(
+                settings.FallbackAiProviderId,
+                settings.VisionOcrAiProviderId,
                 StringComparison.Ordinal))
         {
             settings.FallbackAiProviderId = settings.AiProviders
                 .FirstOrDefault(profile =>
                     !string.Equals(profile.Id, settings.SelectedAiProviderId, StringComparison.Ordinal) &&
-                    profile.Model.Contains("qwen3.7-flash", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(profile.Id, settings.VisionOcrAiProviderId, StringComparison.Ordinal) &&
+                    profile.SupportsImageInput)
                 ?.Id;
             changed = true;
         }
 
         if (!string.IsNullOrWhiteSpace(settings.VisionOcrAiProviderId) &&
             !settings.AiProviders.Any(profile =>
+                profile.SupportsImageInput &&
                 string.Equals(profile.Id, settings.VisionOcrAiProviderId, StringComparison.Ordinal)))
         {
             settings.VisionOcrAiProviderId = null;
@@ -987,6 +1063,13 @@ public partial class MainWindow : Window
             string.Equals(
                 profile.Id,
                 settings.FallbackAiProviderId,
+                StringComparison.Ordinal));
+
+    private static AiProviderProfile? GetTextOrganizerAiProfile(ApplicationSettings settings) =>
+        settings.AiProviders.FirstOrDefault(profile =>
+            string.Equals(
+                profile.Id,
+                settings.TextOrganizerAiProviderId,
                 StringComparison.Ordinal));
 
     private static AiProviderProfile? GetVisionOcrAiProfile(ApplicationSettings settings) =>
@@ -2214,6 +2297,12 @@ public partial class MainWindow : Window
         AiProviderProfile profile,
         CancellationToken cancellationToken)
     {
+        if (!profile.SupportsImageInput)
+        {
+            throw new InvalidOperationException(
+                $"AI 配置“{profile.DisplayName}”未声明支持图片输入。请在设置中核对模型能力并运行 AI 读图测试。");
+        }
+
         var apiKey = await GetRequiredApiKeyAsync(profile, cancellationToken);
         var slots = await BuildAiSlotImagesAsync(cancellationToken);
         var segments = new List<OcrSegmentResult>(slots.Count);
@@ -2356,14 +2445,35 @@ public partial class MainWindow : Window
         IReadOnlyList<AiImageInput>? images,
         CancellationToken cancellationToken)
     {
-        var primary = GetDefaultAiProfile(_settings)
-            ?? throw new InvalidOperationException("请先在“设置”中选择主用 AI 连接。");
+        var isVisionRequest = images is { Count: > 0 };
+        var primary = isVisionRequest
+            ? GetDefaultAiProfile(_settings)
+            : GetTextOrganizerAiProfile(_settings) ?? GetDefaultAiProfile(_settings);
+        if (primary is null)
+        {
+            throw new InvalidOperationException(
+                isVisionRequest
+                    ? "请先在“设置”中选择图片整理主用连接。"
+                    : "请先在“设置”中选择 OCR 文字整理连接。");
+        }
         var fallback = GetFallbackAiProfile(_settings);
-        var profiles = new[] { primary, fallback }
+        var profiles = (isVisionRequest
+                ? new[] { primary, fallback }
+                : new[] { primary, GetDefaultAiProfile(_settings), fallback })
             .Where(static profile => profile is not null)
             .Cast<AiProviderProfile>()
             .DistinctBy(static profile => profile.Id)
             .ToArray();
+        if (isVisionRequest)
+        {
+            profiles = profiles.Where(static profile => profile.SupportsImageInput).ToArray();
+            if (profiles.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "图片整理主用和备用都没有可用的读图连接。请在“设置 → AI 配置”中分配视觉模型，核对能力后运行 AI 读图测试。");
+            }
+        }
+
         var errors = new List<string>();
         foreach (var profile in profiles)
         {
@@ -2396,7 +2506,8 @@ public partial class MainWindow : Window
                             profile.MaxOutputTokens,
                             profile.Temperature,
                             images,
-                            RequireJsonObject: true),
+                            RequireJsonObject: true,
+                            JsonSchema: ReimbursementJsonSchema.Create()),
                         cancellationToken);
                     var validation = ReimbursementAiResponseValidator.ValidateAndNormalize(result.Text);
                     if (validation.IsValid)
@@ -2424,7 +2535,7 @@ public partial class MainWindow : Window
         }
 
         throw new InvalidOperationException(
-            "主用和备用 AI 均未生成可用报销明细。" + Environment.NewLine +
+            "本次任务分配的连接均未生成可用报销明细。" + Environment.NewLine +
             string.Join(Environment.NewLine, errors.Distinct(StringComparer.Ordinal)));
     }
 

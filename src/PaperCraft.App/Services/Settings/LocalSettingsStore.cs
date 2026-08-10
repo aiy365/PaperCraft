@@ -15,6 +15,8 @@ public sealed class ApplicationSettings
 
     public string? FallbackAiProviderId { get; set; }
 
+    public string? TextOrganizerAiProviderId { get; set; }
+
     public string? VisionOcrAiProviderId { get; set; }
 
     public int ReimbursementAiRetryCount { get; set; } = 1;

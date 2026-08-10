@@ -28,10 +28,11 @@ public sealed class SettingsSecurityTests
         var store = new LocalSettingsStore(path);
         var settings = new ApplicationSettings
         {
-            AiProviders = [ProviderProfiles.MiniMaxTokenPlan("minimax")],
+            AiProviders = [ProviderProfiles.QwenFlash("qwen")],
             OcrProviders = [ProviderProfiles.TencentGeneralAccurateOcr("tencent")],
-            SelectedAiProviderId = "minimax-token-plan",
+            SelectedAiProviderId = "qwen-flash",
             FallbackAiProviderId = "qwen-flash",
+            TextOrganizerAiProviderId = "qwen-flash",
             VisionOcrAiProviderId = "qwen-ocr",
             ReimbursementAiRetryCount = 2,
             SelectedOcrProviderId = "tencent-general-accurate",
@@ -61,8 +62,13 @@ public sealed class SettingsSecurityTests
         var apiKey = await store.GetApiKeyAsync("minimax");
         var tencent = await store.GetTencentCredentialsAsync("tencent");
 
-        Assert.Equal("minimax-token-plan", loadedSettings.SelectedAiProviderId);
+        Assert.Equal("qwen-flash", loadedSettings.SelectedAiProviderId);
+        Assert.True(Assert.Single(loadedSettings.AiProviders).SupportsImageInput);
+        Assert.Equal(
+            AiStructuredOutputMode.JsonObject,
+            Assert.Single(loadedSettings.AiProviders).StructuredOutputMode);
         Assert.Equal("qwen-flash", loadedSettings.FallbackAiProviderId);
+        Assert.Equal("qwen-flash", loadedSettings.TextOrganizerAiProviderId);
         Assert.Equal("qwen-ocr", loadedSettings.VisionOcrAiProviderId);
         Assert.Equal(2, loadedSettings.ReimbursementAiRetryCount);
         Assert.Equal("Brother DCP-L2550DW", loadedSettings.LastPrinterName);
@@ -91,7 +97,7 @@ public sealed class SettingsSecurityTests
             "新的默认报销提示词",
             updatedSettings.AiProviders[0].DefaultPrompt);
         Assert.Equal(
-            "MiniMax-M3",
+            "qwen3.6-flash",
             updatedSettings.AiProviders[0].Model);
         Assert.Equal("test-plain-api-key", await store.GetApiKeyAsync("minimax"));
         Assert.Equal(

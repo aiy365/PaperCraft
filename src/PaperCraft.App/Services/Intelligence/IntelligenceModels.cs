@@ -9,6 +9,13 @@ public enum AiProtocol
     OpenAiResponses,
 }
 
+public enum AiStructuredOutputMode
+{
+    JsonObject,
+    JsonSchema,
+    PromptOnly,
+}
+
 public enum OcrProviderKind
 {
     WindowsLocal,
@@ -26,7 +33,9 @@ public sealed record AiProviderProfile(
     int TimeoutSeconds = 90,
     double? Temperature = null,
     int MaxOutputTokens = 4096,
-    string? DefaultPrompt = null);
+    string? DefaultPrompt = null,
+    bool SupportsImageInput = false,
+    AiStructuredOutputMode StructuredOutputMode = AiStructuredOutputMode.JsonObject);
 
 public sealed record OcrProviderProfile(
     string Id,
@@ -43,7 +52,12 @@ public sealed record AiPrompt(
     int MaxOutputTokens = 4096,
     double? Temperature = null,
     IReadOnlyList<AiImageInput>? Images = null,
-    bool RequireJsonObject = false);
+    bool RequireJsonObject = false,
+    AiJsonSchema? JsonSchema = null);
+
+public sealed record AiJsonSchema(
+    string Name,
+    IReadOnlyDictionary<string, object?> Schema);
 
 public sealed record AiImageInput(
     byte[] Content,
