@@ -41,7 +41,20 @@ public sealed record AiPrompt(
     string Text,
     string? SystemPrompt = null,
     int MaxOutputTokens = 4096,
-    double? Temperature = null);
+    double? Temperature = null,
+    IReadOnlyList<AiImageInput>? Images = null,
+    bool RequireJsonObject = false);
+
+public sealed record AiImageInput(
+    byte[] Content,
+    string MediaType,
+    string Label)
+{
+    public AiImageInput(byte[] content, string label)
+        : this(content, "image/png", label)
+    {
+    }
+}
 
 public sealed record TokenUsage(int InputTokens, int OutputTokens, int TotalTokens);
 

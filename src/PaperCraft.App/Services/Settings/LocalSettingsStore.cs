@@ -13,9 +13,17 @@ public sealed class ApplicationSettings
 
     public string? SelectedAiProviderId { get; set; }
 
+    public string? FallbackAiProviderId { get; set; }
+
+    public string? VisionOcrAiProviderId { get; set; }
+
+    public int ReimbursementAiRetryCount { get; set; } = 1;
+
     public string? SelectedOcrProviderId { get; set; }
 
     public string? LastPrinterName { get; set; }
+
+    public string? LastReimbursementPrinterName { get; set; }
 
     public int LastGridRows { get; set; } = 2;
 
@@ -24,6 +32,55 @@ public sealed class ApplicationSettings
     public double CustomPaperWidthMm { get; set; } = 210;
 
     public double CustomPaperHeightMm { get; set; } = 297;
+
+    public string ReimbursementArchiveRoot { get; set; } =
+        @"C:\证件\纸匠报销归档";
+
+    public string ReimbursementUnit { get; set; } = "IT";
+
+    public double ReimbursementFormWidthMm { get; set; } = 210;
+
+    public double ReimbursementFormHeightMm { get; set; } = 110;
+
+    public double ReimbursementFormOffsetXmm { get; set; }
+
+    public double ReimbursementFormOffsetYmm { get; set; }
+
+    public double ReimbursementFormScale { get; set; } = 1;
+
+    public List<ReimbursementFormFieldOffsetSetting> ReimbursementFormFieldOffsets { get; set; } = [];
+
+    public string? ReimbursementFormBlankBackgroundPath { get; set; }
+
+    public int ReimbursementFormBlankBackgroundRotationDegrees { get; set; }
+
+    public List<CalibrationImageCornerSetting> ReimbursementFormBlankBackgroundCorners { get; set; } = [];
+
+    public string? ReimbursementFormPrintedCalibrationBackgroundPath { get; set; }
+
+    public int ReimbursementFormPrintedCalibrationBackgroundRotationDegrees { get; set; }
+
+    public List<CalibrationImageCornerSetting> ReimbursementFormPrintedCalibrationBackgroundCorners { get; set; } = [];
+
+    public List<double> ReimbursementFormObservedVerticalGuidePositionsMm { get; set; } = [];
+
+    public List<double> ReimbursementFormObservedHorizontalGuidePositionsMm { get; set; } = [];
+}
+
+public sealed class CalibrationImageCornerSetting
+{
+    public double X { get; set; }
+
+    public double Y { get; set; }
+}
+
+public sealed class ReimbursementFormFieldOffsetSetting
+{
+    public string FieldKey { get; set; } = string.Empty;
+
+    public double OffsetXmm { get; set; }
+
+    public double OffsetYmm { get; set; }
 }
 
 public sealed class LocalSettingsStore

@@ -165,7 +165,7 @@ public sealed record ProjectPage
 
 public sealed record ProjectManifest
 {
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 3;
 
     [JsonConstructor]
     public ProjectManifest(
@@ -177,7 +177,8 @@ public sealed record ProjectManifest
         FitMode defaultFitMode = FitMode.Contain,
         string? prompt = null,
         string? aiOutput = null,
-        string? ocrText = null)
+        string? ocrText = null,
+        IReadOnlyList<ReimbursementDraftState>? reimbursementDrafts = null)
     {
         if (formatVersion is < 1 or > CurrentFormatVersion)
         {
@@ -207,6 +208,7 @@ public sealed record ProjectManifest
         Prompt = DomainValidation.EnsureOptionalText(prompt, nameof(prompt));
         AiOutput = DomainValidation.EnsureOptionalText(aiOutput, nameof(aiOutput));
         OcrText = DomainValidation.EnsureOptionalText(ocrText, nameof(ocrText));
+        ReimbursementDrafts = (reimbursementDrafts ?? []).ToArray();
     }
 
     public int FormatVersion { get; }
@@ -227,6 +229,8 @@ public sealed record ProjectManifest
 
     public string? OcrText { get; }
 
+    public IReadOnlyList<ReimbursementDraftState> ReimbursementDrafts { get; }
+
     public static ProjectManifest Create(
         string name,
         PageSetup pageSetup,
@@ -235,7 +239,8 @@ public sealed record ProjectManifest
         FitMode defaultFitMode = FitMode.Contain,
         string? prompt = null,
         string? aiOutput = null,
-        string? ocrText = null) =>
+        string? ocrText = null,
+        IReadOnlyList<ReimbursementDraftState>? reimbursementDrafts = null) =>
         new(
             CurrentFormatVersion,
             name,
@@ -245,7 +250,8 @@ public sealed record ProjectManifest
             defaultFitMode,
             prompt,
             aiOutput,
-            ocrText);
+            ocrText,
+            reimbursementDrafts);
 
     private static void ValidateAssets(ProjectAsset[] assets)
     {

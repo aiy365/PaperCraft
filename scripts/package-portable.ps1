@@ -14,23 +14,23 @@ $repositoryRoot = [System.IO.Path]::GetFullPath(
 $artifactsRoot = [System.IO.Path]::GetFullPath(
     (Join-Path -Path $repositoryRoot -ChildPath 'artifacts'))
 $packageName = "PaperCraft-win-x64-$Version"
-$publishDirectory = [System.IO.Path]::GetFullPath(
-    (Join-Path -Path $artifactsRoot -ChildPath $packageName))
+$stagingDirectory = [System.IO.Path]::GetFullPath(
+    (Join-Path -Path $artifactsRoot -ChildPath ".$packageName-staging-$PID"))
 $zipPath = [System.IO.Path]::GetFullPath(
     (Join-Path -Path $artifactsRoot -ChildPath "$packageName.zip"))
 $artifactsPrefix = $artifactsRoot.TrimEnd(
     [System.IO.Path]::DirectorySeparatorChar,
     [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
 
-if (-not $publishDirectory.StartsWith(
+if (-not $stagingDirectory.StartsWith(
         $artifactsPrefix,
         [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing to publish outside the repository artifacts directory: $publishDirectory"
+    throw "Refusing to publish outside the repository artifacts directory: $stagingDirectory"
 }
 
 New-Item -ItemType Directory -Path $artifactsRoot -Force | Out-Null
-if (Test-Path -LiteralPath $publishDirectory) {
-    Remove-Item -LiteralPath $publishDirectory -Recurse -Force
+if (Test-Path -LiteralPath $stagingDirectory) {
+    Remove-Item -LiteralPath $stagingDirectory -Recurse -Force
 }
 
 if (Test-Path -LiteralPath $zipPath) {
@@ -50,7 +50,7 @@ try {
         -c Release `
         -r win-x64 `
         --self-contained true `
-        -o $publishDirectory `
+        -o $stagingDirectory `
         -p:Version=$Version `
         -p:DebugType=None `
         -p:DebugSymbols=false `
@@ -60,16 +60,16 @@ try {
     }
 
     Copy-Item -LiteralPath README.md -Destination (
-        Join-Path -Path $publishDirectory -ChildPath 'README.md')
+        Join-Path -Path $stagingDirectory -ChildPath 'README.md')
     Copy-Item -LiteralPath LICENSE -Destination (
-        Join-Path -Path $publishDirectory -ChildPath 'LICENSE')
+        Join-Path -Path $stagingDirectory -ChildPath 'LICENSE')
 
     $forbiddenExtensions = @(
         '.cs',
         '.csproj',
+        '.db',
         '.env',
         '.log',
-        '.pcraft',
         '.pdb',
         '.pem',
         '.pfx',
@@ -80,20 +80,20 @@ try {
         '.xaml'
     )
     $forbiddenFiles = @(
-        Get-ChildItem -LiteralPath $publishDirectory -Recurse -File |
+        Get-ChildItem -LiteralPath $stagingDirectory -Recurse -File |
             Where-Object {
                 $forbiddenExtensions -contains $_.Extension.ToLowerInvariant() -or
                 $_.Name.Equals(
                     'settings.json',
                     [System.StringComparison]::OrdinalIgnoreCase) -or
-                $_.FullName -match '[\\/](Recovery|logs?)[\\/]'
+                $_.FullName -match '[\\/]logs?[\\/]'
             }
     )
     if ($forbiddenFiles.Count -gt 0) {
         $relativePaths = $forbiddenFiles |
             ForEach-Object {
                 [System.IO.Path]::GetRelativePath(
-                    $publishDirectory,
+                    $stagingDirectory,
                     $_.FullName)
             } |
             Sort-Object
@@ -101,12 +101,15 @@ try {
     }
 
     Compress-Archive -Path (
-        Join-Path -Path $publishDirectory -ChildPath '*') `
+        Join-Path -Path $stagingDirectory -ChildPath '*') `
         -DestinationPath $zipPath `
         -CompressionLevel Optimal
 }
 finally {
     Pop-Location
+    if (Test-Path -LiteralPath $stagingDirectory) {
+        Remove-Item -LiteralPath $stagingDirectory -Recurse -Force
+    }
 }
 
 Write-Output "Portable package created: $zipPath"

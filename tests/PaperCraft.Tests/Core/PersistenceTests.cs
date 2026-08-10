@@ -8,14 +8,12 @@ namespace PaperCraft.Tests.Core;
 public sealed class PersistenceTests
 {
     [Fact]
-    public async Task ProjectPackage_RoundTripsManifestAndDeduplicatedSourceContent()
+    public async Task ProjectPayload_RoundTripsManifestAndDeduplicatedSourceContent()
     {
-        using var temporaryDirectory = new TemporaryDirectory();
-        var packagePath = Path.Combine(temporaryDirectory.Path, "sample.pcraft");
         var package = CreatePdfPackage("First");
 
-        await ProjectPackageStore.SaveAsync(packagePath, package);
-        var loaded = await ProjectPackageStore.LoadAsync(packagePath);
+        var encoded = await ProjectPackageStore.ToBytesAsync(package);
+        var loaded = await ProjectPackageStore.LoadAsync(encoded);
 
         Assert.Equal(ProjectManifest.CurrentFormatVersion, loaded.Manifest.FormatVersion);
         Assert.Equal("First", loaded.Manifest.Name);
@@ -38,25 +36,19 @@ public sealed class PersistenceTests
             package.GetAssetContent(package.AssetPaths.Single()),
             loaded.GetAssetContent(loaded.AssetPaths.Single()));
 
-        using var archive = ZipFile.OpenRead(packagePath);
+        using var payloadStream = new MemoryStream(encoded, writable: false);
+        using var archive = new ZipArchive(payloadStream, ZipArchiveMode.Read);
         Assert.NotNull(archive.GetEntry(ProjectPackageStore.ManifestEntryName));
         Assert.NotNull(archive.GetEntry(package.AssetPaths.Single()));
     }
 
     [Fact]
-    public async Task ProjectPackage_SaveReplacesExistingFileAndCleansTemporaryFile()
+    public async Task ProjectPayload_EncodingUsesTheProvidedSnapshot()
     {
-        using var temporaryDirectory = new TemporaryDirectory();
-        var packagePath = Path.Combine(temporaryDirectory.Path, "replace.pcraft");
-
-        await ProjectPackageStore.SaveAsync(packagePath, CreatePdfPackage("First"));
-        await ProjectPackageStore.SaveAsync(packagePath, CreatePdfPackage("Second"));
-
-        var loaded = await ProjectPackageStore.LoadAsync(packagePath);
+        _ = await ProjectPackageStore.ToBytesAsync(CreatePdfPackage("First"));
+        var second = await ProjectPackageStore.ToBytesAsync(CreatePdfPackage("Second"));
+        var loaded = await ProjectPackageStore.LoadAsync(second);
         Assert.Equal("Second", loaded.Manifest.Name);
-        Assert.Empty(Directory.EnumerateFiles(
-            temporaryDirectory.Path,
-            ".replace.pcraft.*.tmp"));
     }
 
     [Fact]
@@ -88,13 +80,12 @@ public sealed class PersistenceTests
     }
 
     [Fact]
-    public async Task ProjectPackage_LoadRejectsUndeclaredArchiveEntries()
+    public async Task ProjectPayload_LoadRejectsUndeclaredArchiveEntries()
     {
-        using var temporaryDirectory = new TemporaryDirectory();
-        var packagePath = Path.Combine(temporaryDirectory.Path, "extra.pcraft");
-        await ProjectPackageStore.SaveAsync(packagePath, CreatePdfPackage("Extra"));
-
-        using (var archive = ZipFile.Open(packagePath, ZipArchiveMode.Update))
+        var encoded = await ProjectPackageStore.ToBytesAsync(CreatePdfPackage("Extra"));
+        using var payloadStream = new MemoryStream();
+        await payloadStream.WriteAsync(encoded);
+        using (var archive = new ZipArchive(payloadStream, ZipArchiveMode.Update, leaveOpen: true))
         {
             var extra = archive.CreateEntry("unexpected.bin");
             await using var stream = extra.Open();
@@ -102,17 +93,16 @@ public sealed class PersistenceTests
         }
 
         await Assert.ThrowsAsync<InvalidDataException>(
-            () => ProjectPackageStore.LoadAsync(packagePath));
+            () => ProjectPackageStore.LoadAsync(payloadStream.ToArray()));
     }
 
     [Fact]
-    public async Task ProjectPackage_LoadRejectsUnsupportedManifestVersion()
+    public async Task ProjectPayload_LoadRejectsUnsupportedManifestVersion()
     {
-        using var temporaryDirectory = new TemporaryDirectory();
-        var packagePath = Path.Combine(temporaryDirectory.Path, "future.pcraft");
-        await ProjectPackageStore.SaveAsync(packagePath, CreatePdfPackage("Future"));
-
-        using (var archive = ZipFile.Open(packagePath, ZipArchiveMode.Update))
+        var encoded = await ProjectPackageStore.ToBytesAsync(CreatePdfPackage("Future"));
+        using var payloadStream = new MemoryStream();
+        await payloadStream.WriteAsync(encoded);
+        using (var archive = new ZipArchive(payloadStream, ZipArchiveMode.Update, leaveOpen: true))
         {
             var manifestEntry = archive.GetEntry(ProjectPackageStore.ManifestEntryName)!;
             string json;
@@ -133,7 +123,7 @@ public sealed class PersistenceTests
         }
 
         await Assert.ThrowsAnyAsync<Exception>(
-            () => ProjectPackageStore.LoadAsync(packagePath));
+            () => ProjectPackageStore.LoadAsync(payloadStream.ToArray()));
     }
 
     private static ProjectPackage CreatePdfPackage(string name)

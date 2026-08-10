@@ -31,6 +31,9 @@ public sealed class SettingsSecurityTests
             AiProviders = [ProviderProfiles.MiniMaxTokenPlan("minimax")],
             OcrProviders = [ProviderProfiles.TencentGeneralAccurateOcr("tencent")],
             SelectedAiProviderId = "minimax-token-plan",
+            FallbackAiProviderId = "qwen-flash",
+            VisionOcrAiProviderId = "qwen-ocr",
+            ReimbursementAiRetryCount = 2,
             SelectedOcrProviderId = "tencent-general-accurate",
             LastPrinterName = "Brother DCP-L2550DW",
             LastGridRows = 4,
@@ -59,6 +62,9 @@ public sealed class SettingsSecurityTests
         var tencent = await store.GetTencentCredentialsAsync("tencent");
 
         Assert.Equal("minimax-token-plan", loadedSettings.SelectedAiProviderId);
+        Assert.Equal("qwen-flash", loadedSettings.FallbackAiProviderId);
+        Assert.Equal("qwen-ocr", loadedSettings.VisionOcrAiProviderId);
+        Assert.Equal(2, loadedSettings.ReimbursementAiRetryCount);
         Assert.Equal("Brother DCP-L2550DW", loadedSettings.LastPrinterName);
         Assert.Equal(4, loadedSettings.LastGridRows);
         Assert.Equal(5, loadedSettings.LastGridColumns);

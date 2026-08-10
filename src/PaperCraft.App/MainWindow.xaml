@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:sys="clr-namespace:System;assembly=System.Runtime"
         xmlns:controls="clr-namespace:PaperCraft.App.Controls"
         xmlns:infra="clr-namespace:PaperCraft.App.Infrastructure"
         mc:Ignorable="d"
@@ -20,15 +21,19 @@
         PreviewKeyDown="Window_PreviewKeyDown"
         Closing="Window_Closing">
     <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/PaperCraftTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
         <infra:DisplayTextConverter x:Key="DisplayText" />
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
         <Style x:Key="ToolbarButton"
                TargetType="Button"
-               BasedOn="{StaticResource {x:Type Button}}">
+               BasedOn="{StaticResource SecondaryButton}">
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="Padding" Value="12,5" />
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
         </Style>
 
         <Style x:Key="ToolbarMenuButton"
@@ -41,8 +46,9 @@
 
         <Style x:Key="SegmentOption" TargetType="RadioButton">
             <Setter Property="MinWidth" Value="54" />
-            <Setter Property="MinHeight" Value="34" />
-            <Setter Property="Padding" Value="11,5" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="11,6" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Foreground" Value="{StaticResource MutedInkBrush}" />
             <Setter Property="Background" Value="Transparent" />
@@ -62,10 +68,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="SegmentBorder" Property="Background" Value="#F1F5F9" />
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="{StaticResource SurfaceLowBrush}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="SegmentBorder" Property="Background" Value="#E8F0FF" />
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="{StaticResource AccentSoftBrush}" />
                                 <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
@@ -98,7 +104,7 @@
 
         <Style x:Key="TinyButton"
                TargetType="Button"
-               BasedOn="{StaticResource {x:Type Button}}">
+               BasedOn="{StaticResource SecondaryButton}">
             <Setter Property="MinWidth" Value="30" />
             <Setter Property="MinHeight" Value="30" />
             <Setter Property="Padding" Value="6,2" />
@@ -107,7 +113,7 @@
 
         <Style x:Key="EdgeButton"
                TargetType="Button"
-               BasedOn="{StaticResource {x:Type Button}}">
+               BasedOn="{StaticResource SecondaryButton}">
             <Setter Property="Width" Value="30" />
             <Setter Property="Height" Value="28" />
             <Setter Property="MinHeight" Value="0" />
@@ -115,121 +121,53 @@
             <Setter Property="Margin" Value="2" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
         </Style>
-
-        <Style x:Key="UnifiedComboBox"
-               TargetType="ComboBox">
-            <Setter Property="MinHeight" Value="34" />
-            <Setter Property="Padding" Value="10,5" />
-            <Setter Property="Background" Value="White" />
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Grid>
-                            <ToggleButton x:Name="DropDownToggle"
-                                          Cursor="Hand"
-                                          Focusable="False"
-                                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="ChoiceBorder"
-                                                Padding="{TemplateBinding Padding}"
-                                                Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                CornerRadius="6">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="18" />
-                                                </Grid.ColumnDefinitions>
-                                                <ContentPresenter VerticalAlignment="Center"
-                                                                  Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                                  ContentTemplate="{Binding SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                                  ContentStringFormat="{Binding SelectionBoxItemStringFormat, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
-                                                <Path Grid.Column="1"
-                                                      Width="8"
-                                                      Height="5"
-                                                      HorizontalAlignment="Right"
-                                                      VerticalAlignment="Center"
-                                                      Data="M 0 0 L 4 4 L 8 0"
-                                                      Stroke="{StaticResource MutedInkBrush}"
-                                                      StrokeThickness="1.4" />
-                                            </Grid>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="ChoiceBorder" Property="Background" Value="#F8FAFC" />
-                                                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="#9DBBFA" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <Popup x:Name="PART_Popup"
-                                   Margin="0,4,0,0"
-                                   AllowsTransparency="True"
-                                   IsOpen="{TemplateBinding IsDropDownOpen}"
-                                   Placement="Bottom"
-                                   PopupAnimation="Fade">
-                                <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                                        MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                                        Padding="4"
-                                        Background="White"
-                                        BorderBrush="{StaticResource BorderBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="6">
-                                    <ScrollViewer CanContentScroll="True">
-                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
-                                    </ScrollViewer>
-                                </Border>
-                            </Popup>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <DataTemplate x:Key="PrinterQueueItemTemplate">
-            <TextBlock Text="{Binding Name}"
-                       TextTrimming="CharacterEllipsis" />
-        </DataTemplate>
 
         <DataTemplate x:Key="EnumItemTemplate">
             <TextBlock Text="{Binding Converter={StaticResource DisplayText}}" />
         </DataTemplate>
+        </ResourceDictionary>
     </Window.Resources>
 
     <DockPanel>
         <Border DockPanel.Dock="Top"
-                Background="White"
+                MinHeight="60"
+                Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource BorderBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="12,8">
+                Padding="20,7">
             <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                    <Button Style="{StaticResource PrimaryButton}"
-                            MinHeight="36"
-                            Margin="0,0,8,0"
-                            Padding="14,5"
-                            Content="导入图片 / PDF"
-                            ToolTip="从这里开始：将图片或 PDF 导入素材列表"
-                            Click="ImportFiles_Click" />
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Margin="0,0,22,0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image Width="22" Height="22" Margin="0,0,8,0" Source="Assets/papercraft.ico" />
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   Text="纸匠 PaperCraft" />
+                    </StackPanel>
+
+                    <Button x:Name="WorkbenchNavigationButton"
+                            Style="{StaticResource TopNavigationActiveButton}"
+                            Content="工作台"
+                            Click="ShowWorkbench_Click" />
+                    <Button x:Name="ReimbursementNavigationButton"
+                            Style="{StaticResource TopNavigationButton}"
+                            Margin="0"
+                            Content="报销管理"
+                            ToolTip="查看整单、修改、重打、拆分、报销与销账"
+                            Click="OpenReimbursementManager_Click" />
+
+                    <StackPanel x:Name="WorkbenchToolbar"
+                                Orientation="Horizontal"
+                                Margin="18,0,0,0">
+                    <Border Width="1" Height="24" Margin="0,0,18,0" Background="{StaticResource BorderBrush}" />
 
                     <Border Margin="0,0,8,0"
-                            Background="White"
+                            Background="{StaticResource SurfaceBrush}"
                             BorderBrush="{StaticResource BorderBrush}"
                             BorderThickness="1"
-                            CornerRadius="6"
+                            CornerRadius="8"
                             ClipToBounds="True"
                             ToolTip="纸张尺寸；自定义尺寸在设置中保存">
                         <UniformGrid Columns="3">
@@ -255,12 +193,12 @@
                     </Border>
 
                     <Border Margin="0,0,8,0"
-                            Background="White"
+                            Background="{StaticResource SurfaceBrush}"
                             BorderBrush="{StaticResource BorderBrush}"
                             BorderThickness="1"
-                            CornerRadius="6"
+                            CornerRadius="8"
                             ClipToBounds="True"
-                            ToolTip="纸张方向；新工程默认横向">
+                            ToolTip="纸张方向；默认横向">
                         <UniformGrid Columns="2">
                             <RadioButton Style="{StaticResource SegmentOption}"
                                          GroupName="PaperOrientation"
@@ -276,73 +214,19 @@
                                          Click="SetOrientation_Click" />
                         </UniformGrid>
                     </Border>
-
-                    <Button Style="{StaticResource ToolbarMenuButton}"
-                            MinWidth="148"
-                            ToolTip="管理包含素材、版式、OCR 与 AI 文本的 .pcraft 工程"
-                            Click="OpenButtonMenu_Click">
-                        <Button.Content>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock MaxWidth="160"
-                                               FontWeight="SemiBold"
-                                               Text="{Binding ProjectName}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Margin="5,0,0,0"
-                                               Foreground="#F59E0B">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Text" Value="" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsDirty}" Value="True">
-                                                        <Setter Property="Text" Value="●" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </StackPanel>
-                                <TextBlock Grid.Column="1"
-                                           Margin="12,0,0,0"
-                                           Foreground="{StaticResource MutedInkBrush}"
-                                           Text="⌄" />
-                            </Grid>
-                        </Button.Content>
-                        <Button.ContextMenu>
-                            <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                                <MenuItem StaysOpenOnClick="True">
-                                    <MenuItem.Header>
-                                        <StackPanel Width="220">
-                                            <TextBlock Margin="0,0,0,5"
-                                                       FontSize="11"
-                                                       Foreground="{StaticResource MutedInkBrush}"
-                                                       Text=".pcraft 工程名称" />
-                                            <TextBox Text="{Binding ProjectName, UpdateSourceTrigger=LostFocus}" />
-                                        </StackPanel>
-                                    </MenuItem.Header>
-                                </MenuItem>
-                                <Separator />
-                                <MenuItem Header="新建工程" Click="NewProject_Click" />
-                                <MenuItem Header="打开工程…" Click="OpenProject_Click" />
-                                <MenuItem Header="保存工程" Click="SaveProject_Click" />
-                            </ContextMenu>
-                        </Button.ContextMenu>
-                    </Button>
-
-                    <Button Style="{StaticResource ToolbarButton}"
-                            Margin="0,0,8,0"
-                            Content="设置"
-                            ToolTip="设置自定义纸张、OCR、AI 与连接测试"
-                            Click="OpenSettings_Click" />
+                    </StackPanel>
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right"
                             Orientation="Horizontal"
-                            Margin="18,0,0,0">
+                            Margin="18,0,0,0"
+                            VerticalAlignment="Center">
+                    <Button Style="{StaticResource PrimaryButton}"
+                            Padding="14,5"
+                            Content="设置"
+                            ToolTip="账套备份、自定义纸张、报销、OCR 与 AI 设置"
+                            Click="OpenSettings_Click" />
+                    <StackPanel x:Name="WorkbenchHistoryActions" Orientation="Horizontal">
                     <Button Style="{StaticResource ToolbarButton}"
                             Content="撤销"
                             Click="Undo_Click"
@@ -352,14 +236,26 @@
                             Content="重做"
                             Click="Redo_Click"
                             IsEnabled="{Binding CanRedo}" />
+                    </StackPanel>
+                    <Border Margin="14,0,0,0"
+                            Padding="9,4"
+                            VerticalAlignment="Center"
+                            Background="{StaticResource SurfaceLowBrush}"
+                            CornerRadius="11">
+                        <TextBlock x:Name="AppVersionText"
+                                   FontSize="12"
+                                   Foreground="{StaticResource MutedInkBrush}"
+                                   Text="v0.2.8" />
+                    </Border>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <Border DockPanel.Dock="Bottom"
+        <Border x:Name="WorkbenchStatusBar"
+                DockPanel.Dock="Bottom"
                 BorderBrush="{StaticResource BorderBrush}"
                 BorderThickness="0,1,0,0"
-                Background="White"
+                Background="{StaticResource SurfaceBrush}"
                 Padding="12,7">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -387,21 +283,24 @@
         </Border>
 
         <Grid>
+        <Grid x:Name="WorkbenchView" Margin="12,12,12,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300" MinWidth="240" MaxWidth="360" />
-                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="280" MinWidth="240" MaxWidth="330" />
+                <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="*" MinWidth="520" />
-                <ColumnDefinition Width="5" />
-                <ColumnDefinition Width="440" MinWidth="390" MaxWidth="540" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="500" MinWidth="460" MaxWidth="600" />
             </Grid.ColumnDefinitions>
 
             <!-- 1：全高素材 -->
             <Border Grid.Column="0"
-                    Background="#FBFCFE"
+                    Style="{StaticResource PanelCard}"
+                    Background="{StaticResource SurfaceBrush}"
                     BorderBrush="{StaticResource BorderBrush}"
-                    BorderThickness="0,0,1,0">
+                    BorderThickness="1">
                 <Grid Margin="14">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
@@ -419,7 +318,7 @@
                                 Padding="9,3"
                                 HorizontalContentAlignment="Stretch"
                                 ToolTip="页面默认图片显示方式"
-                                Click="OpenButtonMenu_Click">
+                                Click="OpenContextMenu_Click">
                             <Button.Content>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -450,8 +349,16 @@
                         </Button>
                     </StackPanel>
 
+                    <Button Grid.Row="1"
+                            MinHeight="36"
+                            Margin="0,0,0,10"
+                            Style="{StaticResource PrimaryButton}"
+                            Content="导入图片 / PDF"
+                            ToolTip="将图片或 PDF 导入素材列表；导入后不会自动占用槽位"
+                            Click="ImportFiles_Click" />
+
                     <ListBox x:Name="AssetList"
-                             Grid.Row="1"
+                             Grid.Row="2"
                              ItemsSource="{Binding Assets}"
                              SelectedItem="{Binding SelectedAsset}"
                              BorderBrush="{StaticResource BorderBrush}"
@@ -477,7 +384,7 @@
                                         </Grid.ColumnDefinitions>
                                         <Border Width="82"
                                                 Height="82"
-                                                Background="#F8FAFC"
+                                                Background="{StaticResource SurfaceLowBrush}"
                                                 BorderBrush="{StaticResource BorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="5"
@@ -503,7 +410,7 @@
                                                 <TextBlock VerticalAlignment="Center"
                                                            FontSize="11"
                                                            Foreground="{StaticResource MutedInkBrush}"
-                                                           Text="工程内缓存" />
+                                                           Text="账套内副本" />
                                                 <StackPanel HorizontalAlignment="Right"
                                                             Orientation="Horizontal"
                                                             Visibility="{Binding IsNormalActionsVisible, Converter={StaticResource BoolToVisibility}}">
@@ -514,7 +421,7 @@
                                                             Padding="0"
                                                             Content="×"
                                                             FontSize="16"
-                                                            ToolTip="仅从工程移除，保留源文件"
+                                                            ToolTip="仅从素材列表移除，保留源文件"
                                                             Click="RemoveAssetCard_Click" />
                                                     <Button Width="27"
                                                             Height="25"
@@ -569,7 +476,7 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <DockPanel Grid.Row="2"
+                    <DockPanel Grid.Row="3"
                                Margin="0,10,0,0"
                                LastChildFill="True">
                         <Button DockPanel.Dock="Left"
@@ -579,7 +486,7 @@
                         <Button DockPanel.Dock="Left"
                                 Margin="0,0,10,0"
                                 Content="全清"
-                                ToolTip="清空素材和槽位，不删除源文件，可撤销"
+                                ToolTip="清空素材、槽位和本次识别草稿；不删除源文件，可撤销"
                                 Click="ClearAllAssets_Click" />
                         <TextBlock VerticalAlignment="Center"
                                    FontSize="11"
@@ -591,20 +498,20 @@
             </Border>
 
             <GridSplitter Grid.Column="1"
-                          Width="5"
+                          Width="6"
                           HorizontalAlignment="Stretch"
-                          Background="#E2E8F0"
+                          Background="Transparent"
                           ResizeDirection="Columns" />
 
             <!-- 主纸张与多页 -->
-            <Grid Grid.Column="2" Background="{StaticResource CanvasBrush}">
+            <Grid Grid.Column="2" Background="{StaticResource CanvasBrush}" ClipToBounds="True">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="158" />
                 </Grid.RowDefinitions>
 
-                <Border Background="#F8FAFC"
+                <Border Background="{StaticResource SurfaceLowBrush}"
                         BorderBrush="{StaticResource BorderBrush}"
                         BorderThickness="0,0,0,1"
                         Padding="12,7">
@@ -769,7 +676,7 @@
                 </Grid>
 
                 <Border Grid.Row="2"
-                        Background="#F8FAFC"
+                        Background="{StaticResource SurfaceLowBrush}"
                         BorderBrush="{StaticResource BorderBrush}"
                         BorderThickness="0,1,0,0"
                         Padding="10,8">
@@ -871,19 +778,20 @@
             </Grid>
 
             <GridSplitter Grid.Column="3"
-                          Width="5"
+                          Width="6"
                           HorizontalAlignment="Stretch"
-                          Background="#E2E8F0"
+                          Background="Transparent"
                           ResizeDirection="Columns" />
 
-            <!-- 3–4：识别在上，打印在下 -->
+            <!-- 3–4：报销出具为主，普通打印压缩到底部 -->
             <Border Grid.Column="4"
-                    Background="White"
+                    Style="{StaticResource PanelCard}"
+                    Background="{StaticResource SurfaceBrush}"
                     BorderBrush="{StaticResource BorderBrush}"
-                    BorderThickness="1,0,0,0">
+                    BorderThickness="1">
                 <Grid Margin="12,10">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="*" MinHeight="270" />
+                        <RowDefinition Height="*" MinHeight="430" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -896,173 +804,398 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="0.9*" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="1.1*" />
+                                <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="1.2*" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Style="{StaticResource WorkflowTitle}"
-                                       Text="3  识别与 AI" />
-                            <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                                       Text="3  报销出具" />
+                            <WrapPanel Grid.Row="1" Margin="0,0,0,6">
                                 <Button x:Name="RecognizeButton"
                                         Style="{StaticResource PrimaryButton}"
-                                        Content="识别并生成"
+                                        Content="生成报销明细"
+                                        ToolTip="主用 AI 直接读取当前槽位图片；校验失败时按设置重试并切换备用"
                                         Click="RecognizeAndGenerate_Click" />
-                                <Button Content="仅识别" Click="RunOcrOnly_Click" />
-                                <Button Content="根据 OCR 生成" Click="GenerateFromOcr_Click" />
+                                <Button Content="仅 OCR"
+                                        ToolTip="使用设置中的视觉 OCR；未指定时使用传统 OCR"
+                                        Click="RunOcrOnly_Click" />
+                                <Button Content="用 OCR 整理"
+                                        ToolTip="使用当前 OCR 文本调用 AI，并自动整理到报销草稿"
+                                        Click="GenerateFromOcr_Click" />
                                 <Button Margin="0"
                                         Content="取消"
                                         Click="CancelRecognition_Click" />
                             </WrapPanel>
 
-                            <DockPanel Grid.Row="2" Margin="0,0,0,5">
-                                <Button x:Name="SaveDefaultPromptButton"
-                                        DockPanel.Dock="Right"
-                                        MinHeight="26"
-                                        Padding="8,2"
-                                        Margin="8,0,0,0"
-                                        Content="保存为默认"
-                                        ToolTip="保存为以后新建工程使用的默认提示词"
-                                        Click="SaveDefaultPrompt_Click" />
-                                <TextBlock VerticalAlignment="Center"
-                                           Text="报销整理提示词"
-                                           Style="{StaticResource SectionLabel}" />
-                            </DockPanel>
-                            <TextBox Grid.Row="3"
-                                     MinHeight="42"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     VerticalContentAlignment="Top"
-                                     Text="{Binding Prompt, UpdateSourceTrigger=LostFocus}" />
+                            <Expander Grid.Row="2"
+                                      Margin="0,0,0,8"
+                                      Header="识别详情与提示词"
+                                      IsExpanded="False">
+                                <Border Margin="0,6,0,0"
+                                        Padding="10"
+                                        Background="{StaticResource SurfaceLowBrush}"
+                                        BorderBrush="{StaticResource BorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="7">
+                                    <Grid Height="300">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="4"
-                                       Margin="0,7,0,5"
-                                       Text="OCR 文本（可人工修正）"
-                                       Style="{StaticResource SectionLabel}" />
-                            <TextBox Grid.Row="5"
-                                     MinHeight="46"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     VerticalContentAlignment="Top"
-                                     Text="{Binding OcrText, UpdateSourceTrigger=LostFocus}" />
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button x:Name="SaveDefaultPromptButton"
+                                                    DockPanel.Dock="Right"
+                                                    MinHeight="24"
+                                                    Padding="7,1"
+                                                    Margin="8,0,0,0"
+                                                    Content="保存默认"
+                                                    ToolTip="保存为默认报销提示词"
+                                                    Click="SaveDefaultPrompt_Click" />
+                                            <TextBlock VerticalAlignment="Center"
+                                                       Text="整理提示词"
+                                                       Style="{StaticResource SectionLabel}" />
+                                        </DockPanel>
+                                        <TextBox Grid.Row="1"
+                                                 MinHeight="56"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 VerticalContentAlignment="Top"
+                                                 Text="{Binding Prompt, UpdateSourceTrigger=LostFocus}" />
 
-                            <DockPanel Grid.Row="6" Margin="0,7,0,5">
-                                <Button DockPanel.Dock="Right"
-                                        MinHeight="26"
-                                        Padding="8,2"
-                                        Margin="0"
-                                        Content="复制"
-                                        Click="CopyAiOutput_Click" />
-                                <TextBlock VerticalAlignment="Center"
-                                           Text="AI 最终回复"
-                                           Style="{StaticResource SectionLabel}" />
-                            </DockPanel>
-                            <TextBox Grid.Row="7"
-                                     MinHeight="48"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     VerticalContentAlignment="Top"
-                                     Text="{Binding AiOutput, UpdateSourceTrigger=LostFocus}" />
+                                        <TextBlock Grid.Row="2"
+                                                   Margin="0,7,0,4"
+                                                   Text="OCR 文本（可修正）"
+                                                   Style="{StaticResource SectionLabel}" />
+                                        <TextBox Grid.Row="3"
+                                                 MinHeight="58"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 VerticalContentAlignment="Top"
+                                                 Text="{Binding OcrText, UpdateSourceTrigger=LostFocus}" />
+
+                                        <DockPanel Grid.Row="4" Margin="0,7,0,4">
+                                            <Button DockPanel.Dock="Right"
+                                                    MinHeight="24"
+                                                    Padding="7,1"
+                                                    Margin="0"
+                                                    Content="复制"
+                                                    Click="CopyAiOutput_Click" />
+                                            <TextBlock VerticalAlignment="Center"
+                                                       Text="AI 原始回复"
+                                                       Style="{StaticResource SectionLabel}" />
+                                        </DockPanel>
+                                        <TextBox Grid.Row="5"
+                                                 MinHeight="58"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 VerticalContentAlignment="Top"
+                                                 Text="{Binding AiOutput, UpdateSourceTrigger=LostFocus}" />
+                                    </Grid>
+                                </Border>
+                            </Expander>
+
+                            <Border Grid.Row="3"
+                                    Margin="0,0,0,8"
+                                    Padding="10,8"
+                                    Background="{StaticResource SurfaceLowBrush}"
+                                    BorderBrush="{StaticResource BorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="7">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <TextBlock Margin="0,0,6,0"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource MutedInkBrush}"
+                                                       Text="起始编号" />
+                                            <TextBox Width="54"
+                                                     Margin="0"
+                                                     TextAlignment="Center"
+                                                     Text="{Binding NextReimbursementNumber, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                        <TextBlock VerticalAlignment="Center"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Text="报销明细" />
+                                    </DockPanel>
+                                    <WrapPanel Grid.Row="1" Margin="0,7,0,0">
+                                        <Button MinHeight="27"
+                                                Padding="9,2"
+                                                Style="{StaticResource PrimaryButton}"
+                                                Content="新增一项"
+                                                ToolTip="新增一条不绑定槽位的手工报销记录；一张报销单最多 5 项"
+                                                Click="AddManualReimbursementEntry_Click" />
+                                        <Button MinHeight="27"
+                                                Padding="9,2"
+                                                Content="识别结果填表"
+                                                ToolTip="使用当前 AI/OCR 结果重新生成报销明细；会替换当前内容"
+                                                Click="BuildReimbursementDraft_Click" />
+                                        <Button MinHeight="27"
+                                                Padding="9,2"
+                                                Content="删除所选"
+                                                Click="DeleteSelectedReimbursementEntry_Click" />
+                                        <Button MinHeight="27"
+                                                Margin="0"
+                                                Padding="9,2"
+                                                Content="清空"
+                                                Click="ClearReimbursementDraft_Click" />
+                                    </WrapPanel>
+                                </Grid>
+                            </Border>
+
+                            <DataGrid x:Name="ReimbursementEntriesGrid"
+                                      Grid.Row="4"
+                                      MinHeight="210"
+                                      Margin="0"
+                                      AutoGenerateColumns="False"
+                                      AlternatingRowBackground="#FBFCFD"
+                                      AlternationCount="2"
+                                      BorderBrush="{StaticResource BorderBrush}"
+                                      BorderThickness="1"
+                                      CanUserAddRows="False"
+                                      ColumnHeaderHeight="30"
+                                      HeadersVisibility="Column"
+                                      ItemsSource="{Binding ReimbursementEntries}"
+                                      GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#E7ECF3"
+                                      MinRowHeight="38"
+                                      RowHeight="{x:Static sys:Double.NaN}"
+                                      RowHeaderWidth="0"
+                                      SelectionMode="Single">
+                                <DataGrid.Columns>
+                                    <DataGridCheckBoxColumn Header="选"
+                                                            Width="34"
+                                                            ElementStyle="{StaticResource DataGridCheckElement}"
+                                                            Binding="{Binding IncludeInIssue, UpdateSourceTrigger=PropertyChanged}" />
+                                    <DataGridTextColumn Header="编号"
+                                                        Width="46"
+                                                        ElementStyle="{StaticResource DataGridTextElement}"
+                                                        EditingElementStyle="{StaticResource DataGridTextEditor}"
+                                                        Binding="{Binding Number, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTextColumn Header="日期"
+                                                        Width="58"
+                                                        ElementStyle="{StaticResource DataGridTextElement}"
+                                                        EditingElementStyle="{StaticResource DataGridTextEditor}"
+                                                        Binding="{Binding DateText, UpdateSourceTrigger=LostFocus}" />
+                                    <DataGridTemplateColumn Header="费用内容"
+                                                            Width="2*"
+                                                            MinWidth="140">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Margin="0,0,10,0"
+                                                           VerticalAlignment="Center"
+                                                           Text="{Binding Summary}"
+                                                           TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                        <DataGridTemplateColumn.CellEditingTemplate>
+                                            <DataTemplate>
+                                                <TextBox Margin="0,0,10,0"
+                                                         Padding="0"
+                                                         BorderThickness="0"
+                                                         VerticalContentAlignment="Center"
+                                                         Text="{Binding Summary, UpdateSourceTrigger=LostFocus}"
+                                                         TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellEditingTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="金额"
+                                                        Width="68"
+                                                        ElementStyle="{StaticResource DataGridTextElement}"
+                                                        EditingElementStyle="{StaticResource DataGridTextEditor}"
+                                                        Binding="{Binding Amount, UpdateSourceTrigger=LostFocus, StringFormat=0.00}" />
+                                    <DataGridTextColumn Header="凭证来源"
+                                                        Width="82"
+                                                        ElementStyle="{StaticResource DataGridTextElement}"
+                                                        EditingElementStyle="{StaticResource DataGridTextEditor}"
+                                                        Binding="{Binding SourceLabel, UpdateSourceTrigger=LostFocus}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <Border Grid.Row="5"
+                                    Margin="0,10,0,0"
+                                    Padding="10"
+                                    Background="{StaticResource SurfaceLowBrush}"
+                                    BorderBrush="{StaticResource BorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="7">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button MinHeight="26"
+                                                    Margin="0"
+                                                    Padding="8,1"
+                                                    Content="套打校准"
+                                                    ToolTip="打开报销单套打位置校准窗口"
+                                                    Click="OpenReimbursementCalibration_Click" />
+                                        </StackPanel>
+                                        <TextBlock VerticalAlignment="Center"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Text="报销单输出" />
+                                    </DockPanel>
+                                    <ComboBox x:Name="ReimbursementPrinterCombo"
+                                              Grid.Row="1"
+                                              Margin="0,7,0,0"
+                                              ItemTemplate="{StaticResource NamedItemTemplate}"
+                                              SelectionChanged="ReimbursementPrinterCombo_SelectionChanged" />
+                                    <Grid Grid.Row="2" Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="0.9*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="1.25*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="IssueReimbursementButton"
+                                                Height="36"
+                                                Margin="0"
+                                                FontWeight="SemiBold"
+                                                Content="保存且打印"
+                                                ToolTip="保存报销记录、打印预印报销单并登记台账；完成后清空当前明细"
+                                                Click="IssueReimbursement_Click" />
+                                        <Button x:Name="CompleteReimbursementButton"
+                                                Grid.Column="2"
+                                                Height="36"
+                                                Margin="0"
+                                                Style="{StaticResource PrimaryButton}"
+                                                Content="识别 → 核对 → 打印"
+                                                ToolTip="AI 直接读取槽位并生成草稿；核对确认后保存且打印报销单，再打印当前版面"
+                                                Click="CompleteReimbursement_Click" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
                         </Grid>
                     </Border>
 
-                    <ScrollViewer Grid.Row="1"
-                                  MaxHeight="390"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <TextBlock Margin="0,0,0,8"
-                                       Style="{StaticResource WorkflowTitle}"
-                                       Text="4  打印" />
-                            <Border>
-                                <StackPanel>
-                                <TextBlock Text="打印机" Style="{StaticResource SectionLabel}" />
-                                <DockPanel>
-                                    <StackPanel DockPanel.Dock="Right"
-                                                Margin="8,0,0,0"
-                                                Orientation="Horizontal">
-                                        <Button Content="驱动设置"
-                                                ToolTip="打开 Windows 原生打印机首选项；单色打印出现粗网点时，可尝试系统半色调"
-                                                Click="OpenPrinterPreferences_Click" />
-                                        <Button Margin="0"
-                                                Content="刷新"
-                                                Click="RefreshPrinters_Click" />
-                                    </StackPanel>
-                                    <ComboBox x:Name="PrinterCombo"
-                                              Style="{StaticResource UnifiedComboBox}"
-                                              ItemTemplate="{StaticResource PrinterQueueItemTemplate}"
-                                              SelectionChanged="PrinterCombo_SelectionChanged" />
-                                </DockPanel>
-                                <TextBlock x:Name="PrinterCapabilityText"
-                                           Margin="0,5,0,8"
-                                           FontSize="11"
-                                           Foreground="{StaticResource MutedInkBrush}"
-                                           TextWrapping="Wrap"
-                                           Text="正在读取驱动能力…" />
+                    <Border Grid.Row="1"
+                            Padding="0,8,0,0"
+                            BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="0,1,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
 
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="1.5*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="打印范围" Style="{StaticResource SectionLabel}" />
-                                        <ComboBox x:Name="PrintRangeCombo"
-                                                  Style="{StaticResource UnifiedComboBox}"
-                                                  SelectionChanged="PrintRangeCombo_SelectionChanged">
-                                            <ComboBoxItem Content="全部页" Tag="All" IsSelected="True" />
-                                            <ComboBoxItem Content="当前页" Tag="Current" />
-                                            <ComboBoxItem Content="自定义页码" Tag="Custom" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="份数" Style="{StaticResource SectionLabel}" />
-                                        <TextBox x:Name="CopiesText" Text="1" />
-                                    </StackPanel>
-                                </Grid>
-                                <TextBox x:Name="CustomPageRangeText"
-                                         Margin="0,8,0,0"
-                                         IsEnabled="False"
-                                         ToolTip="例如：1-3,5,8"
-                                         Text="1-1" />
-
-                                <TextBlock Margin="0,10,0,0"
-                                           Text="单双面"
-                                           Style="{StaticResource SectionLabel}" />
-                                <ComboBox x:Name="DuplexCombo"
-                                          Style="{StaticResource UnifiedComboBox}"
-                                          ItemTemplate="{StaticResource EnumItemTemplate}" />
-
-                                <CheckBox Margin="2,10,0,2"
-                                          FontWeight="SemiBold"
-                                          Content="按打印机可打印安全区排版"
-                                          ToolTip="关闭后将按整张纸定位，纸张边缘内容可能被打印机裁掉。"
-                                          IsChecked="{Binding UsePrintableSafeArea}" />
-
-                                <CheckBox x:Name="RecycleAfterPrintCheck"
-                                          Margin="2,6,0,12"
-                                          FontWeight="SemiBold"
-                                          Content="打印后将源文件移入回收站"
-                                          ToolTip="仅在整个作业成功提交 Windows 打印队列后执行；部分打印的 PDF、网络路径及不支持回收站的文件始终保留。" />
-
+                            <DockPanel>
                                 <Button x:Name="PrintButton"
-                                        Height="44"
-                                        Margin="0"
+                                        DockPanel.Dock="Right"
+                                        Height="34"
+                                        MinWidth="120"
+                                        Margin="10,0,0,0"
                                         Style="{StaticResource PrimaryButton}"
-                                        Content="提交打印任务"
+                                        Content="打印当前版面"
                                         Click="Print_Click" />
+                                <TextBlock VerticalAlignment="Center"
+                                           Style="{StaticResource WorkflowTitle}"
+                                           Text="4  打印" />
+                            </DockPanel>
+
+                            <DockPanel Grid.Row="1" Margin="0,8,0,0">
+                                <StackPanel DockPanel.Dock="Right"
+                                            Margin="8,0,0,0"
+                                            Orientation="Horizontal">
+                                    <Button MinHeight="28"
+                                            Padding="8,2"
+                                            Content="驱动"
+                                            ToolTip="打开 Windows 原生打印机首选项；单色打印出现粗网点时，可尝试系统半色调"
+                                            Click="OpenPrinterPreferences_Click" />
+                                    <Button MinHeight="28"
+                                            Margin="0"
+                                            Padding="8,2"
+                                            Content="刷新"
+                                            Click="RefreshPrinters_Click" />
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </ScrollViewer>
+                                <ComboBox x:Name="PrinterCombo"
+                                          ItemTemplate="{StaticResource NamedItemTemplate}"
+                                          SelectionChanged="PrinterCombo_SelectionChanged" />
+                            </DockPanel>
+
+                            <WrapPanel Grid.Row="2" Margin="0,6,0,0">
+                                <CheckBox Margin="2,0,14,0"
+                                          FontWeight="SemiBold"
+                                          Content="安全区"
+                                          ToolTip="按打印机可打印安全区排版；关闭后按整张纸定位，边缘内容可能被裁掉。"
+                                          IsChecked="{Binding UsePrintableSafeArea}" />
+                                <CheckBox x:Name="RecycleAfterPrintCheck"
+                                          Margin="0"
+                                          FontWeight="SemiBold"
+                                          Content="打印后回收源文件"
+                                          ToolTip="仅在整个作业成功提交 Windows 打印队列后执行；部分打印的 PDF、网络路径及不支持回收站的文件始终保留。" />
+                            </WrapPanel>
+
+                            <Expander Grid.Row="3"
+                                      Margin="0,4,0,0"
+                                      Header="更多打印设置"
+                                      IsExpanded="False">
+                                <StackPanel Margin="0,6,0,0">
+                                    <TextBlock x:Name="PrinterCapabilityText"
+                                               Margin="0,0,0,6"
+                                               FontSize="11"
+                                               Foreground="{StaticResource MutedInkBrush}"
+                                               TextWrapping="Wrap"
+                                               Text="正在读取驱动能力…" />
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.5*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="范围" Style="{StaticResource SectionLabel}" />
+                                            <ComboBox x:Name="PrintRangeCombo"
+                                                      SelectionChanged="PrintRangeCombo_SelectionChanged">
+                                                <ComboBoxItem Content="全部页" Tag="All" IsSelected="True" />
+                                                <ComboBoxItem Content="当前页" Tag="Current" />
+                                                <ComboBoxItem Content="自定义页码" Tag="Custom" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="份数" Style="{StaticResource SectionLabel}" />
+                                            <TextBox x:Name="CopiesText" Text="1" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBox x:Name="CustomPageRangeText"
+                                             Margin="0,6,0,0"
+                                             IsEnabled="False"
+                                             ToolTip="例如：1-3,5,8"
+                                             Text="1-1" />
+
+                                    <TextBlock Margin="0,8,0,0"
+                                               Text="单双面"
+                                               Style="{StaticResource SectionLabel}" />
+                                    <ComboBox x:Name="DuplexCombo"
+                                              ItemTemplate="{StaticResource EnumItemTemplate}" />
+                                </StackPanel>
+                            </Expander>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Border>
+        </Grid>
+        <ContentControl x:Name="ReimbursementManagerHost"
+                        Visibility="Collapsed" />
         </Grid>
     </DockPanel>
 </Window>
