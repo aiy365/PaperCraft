@@ -21,52 +21,6 @@ internal static class ProjectJson
     }
 }
 
-internal static class AtomicFile
-{
-    public static async Task WriteAsync(
-        string path,
-        Func<Stream, CancellationToken, Task> write,
-        CancellationToken cancellationToken)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(write);
-
-        var fullPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(fullPath)
-            ?? throw new ArgumentException("The target path has no directory.", nameof(path));
-        Directory.CreateDirectory(directory);
-
-        var temporaryPath = Path.Combine(
-            directory,
-            $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var stream = new FileStream(
-                             temporaryPath,
-                             FileMode.CreateNew,
-                             FileAccess.ReadWrite,
-                             FileShare.None,
-                             bufferSize: 64 * 1024,
-                             FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await write(stream, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, fullPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
-        }
-    }
-}
-
 internal static class PackagePathValidation
 {
     public static string EnsureAssetPath(string? path, string parameterName)

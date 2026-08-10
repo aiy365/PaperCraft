@@ -12,12 +12,14 @@ dist/
 *.suo
 *.tmp
 *.log
-*.pcraft
+*.db
+*.db-shm
+*.db-wal
 *.zip
 *.pfx
 *.pem
 .env
 .env.*
 settings.json
-Recovery/
 logs/
+Backups/

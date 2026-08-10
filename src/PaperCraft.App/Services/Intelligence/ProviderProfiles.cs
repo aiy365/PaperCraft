@@ -8,6 +8,8 @@ public static class ProviderProfiles
         var host = profile.BaseUri.IdnHost.TrimEnd('.');
         return IsHost(host, "api.minimax.io") ||
                IsHost(host, "api.minimaxi.com") ||
+               IsHost(host, "dashscope.aliyuncs.com") ||
+               host.EndsWith(".maas.aliyuncs.com", StringComparison.OrdinalIgnoreCase) ||
                IsHost(host, "ark.cn-beijing.volces.com") ||
                IsHost(host, "api.openai.com");
     }
@@ -57,6 +59,32 @@ public static class ProviderProfiles
             model,
             AiProtocol.AnthropicMessages,
             credentialName);
+
+    public static AiProviderProfile QwenFlash(
+        string credentialName,
+        string model = "qwen3.7-flash") =>
+        new(
+            "qwen-flash",
+            "Qwen 3.7 Flash（备用）",
+            new Uri("https://dashscope.aliyuncs.com/compatible-mode/v1", UriKind.Absolute),
+            model,
+            AiProtocol.OpenAiChatCompletions,
+            credentialName,
+            Temperature: 0,
+            DefaultPrompt: null);
+
+    public static AiProviderProfile QwenOcr(
+        string credentialName,
+        string model = "qwen3.5-ocr") =>
+        new(
+            "qwen-ocr",
+            "Qwen 3.5 OCR（仅 OCR）",
+            new Uri("https://dashscope.aliyuncs.com/compatible-mode/v1", UriKind.Absolute),
+            model,
+            AiProtocol.OpenAiChatCompletions,
+            credentialName,
+            Temperature: 0,
+            MaxOutputTokens: 8192);
 
     public static AiProviderProfile VolcanoArk(
         string credentialName,

@@ -210,6 +210,17 @@ public partial class ReimbursementCalibrationWindow : Window
         UpdatePreview();
     }
 
+    private void StepExpander_OnExpanded(object sender, RoutedEventArgs e)
+    {
+        foreach (var step in new[] { StepOneExpander, StepTwoExpander, StepThreeExpander, StepFourExpander })
+        {
+            if (step is not null && !ReferenceEquals(step, sender))
+            {
+                step.IsExpanded = false;
+            }
+        }
+    }
+
     private void ImportBlank_Click(object sender, RoutedEventArgs e) => ImportImage(ImageSlot.Blank);
 
     private void ImportPrinted_Click(object sender, RoutedEventArgs e) => ImportImage(ImageSlot.Printed);

@@ -14,6 +14,10 @@ public enum ReimbursementStatus
     Reconciled,
 }
 
+public sealed record ReimbursementDraftState(
+    ReimbursementEntry Entry,
+    bool IncludeInIssue = true);
+
 public sealed record ReimbursementEntry
 {
     public ReimbursementEntry(
@@ -164,13 +168,13 @@ public sealed record ReimbursementEntry
 
     public ReimbursementEntry MarkPrinted(
         string batchId,
-        string archivedEvidencePath,
+        string? archivedEvidencePath,
         DateTimeOffset timestamp) =>
         this with
         {
             Status = ReimbursementStatus.Printed,
             BatchId = NormalizeText(batchId, fallback: null),
-            ArchivedEvidencePath = NormalizeText(archivedEvidencePath, fallback: null),
+            ArchivedEvidencePath = NormalizeOptionalText(archivedEvidencePath),
             CreatedAt = CreatedAt ?? timestamp,
             PrintedAt = timestamp,
         };
@@ -356,6 +360,44 @@ public sealed record ReimbursementLedger(
         if (matched != ids.Count)
         {
             throw new InvalidOperationException("部分待重打报销记录已经不存在。");
+        }
+
+        return this with { Entries = entries };
+    }
+
+    public ReimbursementLedger ReassignBatches(
+        IReadOnlyDictionary<Guid, string> batchAssignments,
+        DateTimeOffset timestamp)
+    {
+        ArgumentNullException.ThrowIfNull(batchAssignments);
+        if (batchAssignments.Count == 0)
+        {
+            return this;
+        }
+
+        var normalizedAssignments = batchAssignments.ToDictionary(
+            static assignment => assignment.Key,
+            static assignment => string.IsNullOrWhiteSpace(assignment.Value)
+                ? throw new ArgumentException("拆分后的报销单批次不能为空。", nameof(batchAssignments))
+                : assignment.Value.Trim());
+        var matched = 0;
+        var entries = Entries.Select(entry =>
+        {
+            if (!normalizedAssignments.TryGetValue(entry.Id, out var batchId))
+            {
+                return entry;
+            }
+
+            matched++;
+            return entry with
+            {
+                BatchId = batchId,
+                UpdatedAt = timestamp,
+            };
+        }).ToArray();
+        if (matched != normalizedAssignments.Count)
+        {
+            throw new InvalidOperationException("部分待拆分报销记录已经不存在。");
         }
 
         return this with { Entries = entries };
@@ -1301,6 +1343,10 @@ public static class ReimbursementDraftParser
 
                 TryGetString(item, out var source, "source", "sourceSlot", "来源槽位", "来源");
                 TryGetString(item, out var category, "category", "类型", "费用类别");
+                TryGetString(item, out var paymentTime, "paymentTime", "payment_time", "付款时间");
+                TryGetString(item, out var merchant, "merchant", "商户");
+                TryGetString(item, out var orderNumber, "orderNumber", "order_number", "订单号", "merchantOrderNumber", "merchant_order_number", "商户订单号");
+                TryGetString(item, out var invoiceNumber, "invoiceNumber", "invoice_number", "发票号码");
                 TryGetInt(item, out var attachmentCount, "attachments", "attachmentCount", "张数");
                 TryGetInt(item, out var parsedNumber, "number", "编号");
                 attachmentCount = attachmentCount <= 0 ? 1 : attachmentCount;
@@ -1319,7 +1365,11 @@ public static class ReimbursementDraftParser
                     normalizedSource,
                     attachmentCount,
                     sourcePageNumber: pageNumber == 0 ? null : pageNumber,
-                    sourceSlotNumber: slotNumber == 0 ? null : slotNumber));
+                    sourceSlotNumber: slotNumber == 0 ? null : slotNumber,
+                    paymentTimeText: paymentTime,
+                    merchant: merchant,
+                    orderNumber: orderNumber,
+                    invoiceNumber: invoiceNumber));
                 nextNumber = Math.Max(nextNumber, number + 1);
             }
 

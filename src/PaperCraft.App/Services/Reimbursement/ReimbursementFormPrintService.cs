@@ -48,6 +48,59 @@ public sealed class ReimbursementFormPrintService
             return new ReimbursementFormPrintOutcome(false, "没有可打印的报销记录。");
         }
 
+        var pages = CreatePages(entries, settings.ReimbursementUnit, issueTimestamp);
+        return await SubmitPagesAsync(
+            printerName,
+            pages,
+            settings,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ReimbursementFormPrintOutcome> SubmitGroupsAsync(
+        string printerName,
+        IReadOnlyList<IReadOnlyList<ReimbursementEntry>> entryGroups,
+        ApplicationSettings settings,
+        DateTimeOffset issueTimestamp,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(printerName);
+        ArgumentNullException.ThrowIfNull(entryGroups);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (entryGroups.Count == 0 || entryGroups.Any(static group => group.Count == 0))
+        {
+            return new ReimbursementFormPrintOutcome(false, "拆分后的每张报销单都必须至少包含一项费用。");
+        }
+
+        if (entryGroups.Any(static group => group.Count > ReimbursementFormRenderService.MaximumEntriesPerForm))
+        {
+            return new ReimbursementFormPrintOutcome(false, "每张报销单最多只能包含 5 项费用。");
+        }
+
+        var issueDate = DateOnly.FromDateTime(issueTimestamp.LocalDateTime);
+        var pages = entryGroups
+            .Select(group => new ReimbursementFormPage(
+                settings.ReimbursementUnit,
+                issueDate,
+                group.Sum(static entry => entry.AttachmentCount),
+                group))
+            .ToArray();
+        return await SubmitPagesAsync(
+            printerName,
+            pages,
+            settings,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ReimbursementFormPrintOutcome> SubmitPagesAsync(
+        string printerName,
+        IReadOnlyList<ReimbursementFormPage> pages,
+        ApplicationSettings settings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(printerName);
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(settings);
+
         var calibration = BuildCalibration(settings);
         var ticketResult = _ticketService.Build(
             printerName,
@@ -59,7 +112,6 @@ public sealed class ReimbursementFormPrintService
                 ticketResult.Error ?? "报销单打印机驱动拒绝了当前套打设置。");
         }
 
-        var pages = CreatePages(entries, settings.ReimbursementUnit, issueTimestamp);
         var pageSize = new Size(
             UnitConversion.MillimetersToDip(calibration.WidthMillimeters),
             UnitConversion.MillimetersToDip(calibration.HeightMillimeters));

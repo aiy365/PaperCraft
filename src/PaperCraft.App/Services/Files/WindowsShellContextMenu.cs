@@ -36,7 +36,7 @@ public sealed class WindowsShellContextMenu
 
         if (!File.Exists(sourcePath))
         {
-            error = "源文件已不存在；工程内缓存仍可继续使用。";
+            error = "源文件已不存在；账套内副本仍可继续使用。";
             return false;
         }
 

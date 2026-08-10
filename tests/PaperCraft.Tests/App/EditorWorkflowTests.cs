@@ -10,13 +10,94 @@ namespace PaperCraft.Tests.App;
 public sealed class EditorWorkflowTests
 {
     [Fact]
-    public void ImageImport_UndoRedo_ProjectAndRecoveryRoundTrip()
+    public void ManualReimbursementDrafts_AreDirectlyEditableAndLimitedToFive()
+    {
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel
+            {
+                NextReimbursementNumber = 8,
+            };
+
+            for (var index = 0; index < 5; index++)
+            {
+                Assert.True(editor.TryAddManualReimbursementDraft());
+            }
+
+            Assert.False(editor.TryAddManualReimbursementDraft());
+            Assert.Equal(5, editor.ReimbursementEntries.Count);
+            Assert.Equal(13, editor.NextReimbursementNumber);
+            Assert.Equal("人工录入", editor.ReimbursementEntries[0].SourceLabel);
+            Assert.Equal(8, editor.ReimbursementEntries[0].Number);
+            Assert.Equal(12, editor.ReimbursementEntries[4].Number);
+            await Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public void ReimbursementDraftEditsAndIssueSelection_AreSavedWithWorkspace()
+    {
+        ProjectPackage? snapshot = null;
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel
+            {
+                NextReimbursementNumber = 8,
+            };
+            Assert.True(editor.TryAddManualReimbursementDraft());
+            editor.ReimbursementEntries[0].Summary = "人工修正内容";
+            editor.ReimbursementEntries[0].Amount = 16.50m;
+            editor.ReimbursementEntries[0].IncludeInIssue = false;
+            snapshot = await editor.CreateWorkspacePackageAsync();
+        });
+
+        RunOnSta(async () =>
+        {
+            using var restored = new MainWindowViewModel();
+            await restored.LoadWorkspacePackageAsync(snapshot!);
+
+            var draft = Assert.Single(restored.ReimbursementEntries);
+            Assert.Equal("人工修正内容", draft.Summary);
+            Assert.Equal(16.50m, draft.Amount);
+            Assert.False(draft.IncludeInIssue);
+            Assert.Equal(9, restored.NextReimbursementNumber);
+            Assert.False(restored.IsDirty);
+
+            draft.Amount = 18.80m;
+            Assert.True(restored.IsDirty);
+        });
+    }
+
+    [Fact]
+    public void ClearAll_RemovesDerivedDraftDataAndUndoRestoresIt()
+    {
+        RunOnSta(async () =>
+        {
+            using var editor = new MainWindowViewModel();
+            editor.OcrText = "本次 OCR";
+            editor.AiOutput = "本次 AI";
+            Assert.True(editor.TryAddManualReimbursementDraft());
+
+            Assert.True(editor.ClearAllAssets());
+            Assert.Empty(editor.ReimbursementEntries);
+            Assert.Empty(editor.OcrText);
+            Assert.Empty(editor.AiOutput);
+
+            editor.Undo();
+            Assert.Single(editor.ReimbursementEntries);
+            Assert.Equal("本次 OCR", editor.OcrText);
+            Assert.Equal("本次 AI", editor.AiOutput);
+            await Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public void ImageImport_UndoRedo_DatabasePayloadRoundTrip()
     {
         using var temporary = new TemporaryDirectory();
         var imagePath = Path.Combine(temporary.Path, "source.png");
         CreateTestPng(imagePath);
-        var projectPath = Path.Combine(temporary.Path, "workflow.pcraft");
-        var recoveryPath = Path.Combine(temporary.Path, "autosave.pcraft");
+        ProjectPackage? snapshot = null;
 
         RunOnSta(async () =>
         {
@@ -43,15 +124,13 @@ public sealed class EditorWorkflowTests
             editor.Redo();
             Assert.Equal(90, editor.Pages[0].Page.Slots[0].RotationDegrees);
 
-            await editor.SaveProjectAsync(projectPath);
-            await editor.SaveRecoveryAsync(recoveryPath);
-            Assert.False(editor.IsDirty);
+            snapshot = await editor.CreateWorkspacePackageAsync();
         });
 
         RunOnSta(async () =>
         {
             using var restored = new MainWindowViewModel();
-            await restored.LoadProjectAsync(projectPath);
+            await restored.LoadWorkspacePackageAsync(snapshot!);
             Assert.Single(restored.Assets);
             Assert.Equal(90, restored.Pages[0].Page.Slots[0].RotationDegrees);
             Assert.True(restored.Assets[0].TryGetCachedOcr(
@@ -59,13 +138,7 @@ public sealed class EditorWorkflowTests
                 out var cachedText));
             Assert.Equal("cached receipt text", cachedText);
             Assert.Equal("人工修正后的 OCR 汇总", restored.OcrText);
-            Assert.Equal(projectPath, restored.ProjectPath);
             Assert.False(restored.IsDirty);
-
-            await restored.LoadRecoveryAsync(recoveryPath);
-            Assert.Null(restored.ProjectPath);
-            Assert.True(restored.IsDirty);
-            Assert.Equal(90, restored.Pages[0].Page.Slots[0].RotationDegrees);
         });
     }
 
@@ -130,7 +203,7 @@ public sealed class EditorWorkflowTests
     }
 
     [Fact]
-    public void StartupPreferences_ApplyGridAndPromptWithoutDirtyingNewProject()
+    public void StartupPreferences_ApplyGridAndPromptWithoutDirtyingWorkspace()
     {
         RunOnSta(() =>
         {
@@ -147,16 +220,36 @@ public sealed class EditorWorkflowTests
             Assert.False(editor.IsDirty);
             Assert.False(editor.CanUndo);
 
-            editor.NewProject(3, 2, "新工程提示词", 190, 280);
+            editor.ResetWorkspace(3, 2, "默认报销提示词", 190, 280);
             Assert.Equal(3, editor.Rows);
             Assert.Equal(2, editor.Columns);
-            Assert.Equal("新工程提示词", editor.Prompt);
+            Assert.Equal("默认报销提示词", editor.Prompt);
             Assert.Equal(PaperKind.A4, editor.PaperKind);
             Assert.Equal(PageOrientation.Landscape, editor.Orientation);
             Assert.Equal(190, editor.CustomWidth);
             Assert.Equal(280, editor.CustomHeight);
             Assert.Equal(FitMode.Contain, editor.DefaultFitMode);
             Assert.False(editor.IsDirty);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public void CustomPaperPreference_UpdatesFutureCustomPaperWithoutChangingA4Layout()
+    {
+        RunOnSta(() =>
+        {
+            using var editor = new MainWindowViewModel();
+            var a4Size = editor.CurrentPageSetup.Paper.Size;
+
+            Assert.True(editor.ApplyCustomPaperPreference(180, 260));
+            Assert.Equal(a4Size, editor.CurrentPageSetup.Paper.Size);
+            Assert.Equal(180, editor.CustomWidth);
+            Assert.Equal(260, editor.CustomHeight);
+
+            editor.PaperKind = PaperKind.Custom;
+            Assert.Equal(new SizeMm(260, 180), editor.CurrentPageSetup.Paper.Size);
+            Assert.False(editor.ApplyCustomPaperPreference(180, 260));
             return Task.CompletedTask;
         });
     }
@@ -439,9 +532,9 @@ public sealed class EditorWorkflowTests
     {
         using var temporary = new TemporaryDirectory();
         var imagePath = Path.Combine(temporary.Path, "crop-source.png");
-        var projectPath = Path.Combine(temporary.Path, "crop.pcraft");
         CreateTestPng(imagePath);
         var crop = new ImageCrop(0.1, 0.2, 0.15, 0.05);
+        ProjectPackage? snapshot = null;
 
         RunOnSta(async () =>
         {
@@ -464,13 +557,13 @@ public sealed class EditorWorkflowTests
             Assert.True(editor.Pages[0].Page.Slots[0].Crop.IsEmpty);
             editor.Undo();
             Assert.Equal(crop, editor.Pages[0].Page.Slots[0].Crop);
-            await editor.SaveProjectAsync(projectPath);
+            snapshot = await editor.CreateWorkspacePackageAsync();
         });
 
         RunOnSta(async () =>
         {
             using var restored = new MainWindowViewModel();
-            await restored.LoadProjectAsync(projectPath);
+            await restored.LoadWorkspacePackageAsync(snapshot!);
             Assert.Equal(crop, restored.Pages[0].Page.Slots[0].Crop);
         });
     }
@@ -519,7 +612,7 @@ public sealed class EditorWorkflowTests
     }
 
     [Fact]
-    public void EdgeGridAdjustment_EmptyProjectAlwaysKeepsOnePage()
+    public void EdgeGridAdjustment_EmptyWorkspaceAlwaysKeepsOnePage()
     {
         RunOnSta(() =>
         {

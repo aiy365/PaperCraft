@@ -154,6 +154,25 @@ public sealed class ReimbursementDraftParserTests
     }
 
     [Fact]
+    public void MarkPrinted_AllowsManualEntryWithoutArchivedEvidence()
+    {
+        var timestamp = new DateTimeOffset(2026, 8, 4, 10, 0, 0, TimeSpan.FromHours(8));
+        var entry = new ReimbursementEntry(
+                Guid.NewGuid(),
+                43,
+                "其他",
+                "260804",
+                "手工费用 260804",
+                25m,
+                "人工录入")
+            .MarkPrinted("RB20260804100000", null, timestamp);
+
+        Assert.Equal(ReimbursementStatus.Printed, entry.Status);
+        Assert.Null(entry.ArchivedEvidencePath);
+        Assert.Equal("RB20260804100000", entry.BatchId);
+    }
+
+    [Fact]
     public void EvidenceFileName_UsesExpenseDateAndSanitizesName()
     {
         var entry = new ReimbursementEntry(

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PaperCraft.App.Services.Data;
 using PaperCraft.Core;
 
 namespace PaperCraft.App.Services.Reimbursement;
@@ -13,6 +14,12 @@ public sealed class ReimbursementLedgerStore
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter() },
     };
+    private readonly AccountSetStore _accountSetStore;
+
+    public ReimbursementLedgerStore(AccountSetStore? accountSetStore = null)
+    {
+        _accountSetStore = accountSetStore ?? new AccountSetStore();
+    }
 
     public string GetLedgerPath(string archiveRoot)
     {
@@ -24,6 +31,14 @@ public sealed class ReimbursementLedgerStore
         string archiveRoot,
         CancellationToken cancellationToken = default)
     {
+        var accountSetLedger = await _accountSetStore
+            .LoadReimbursementLedgerAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (accountSetLedger is not null)
+        {
+            return accountSetLedger;
+        }
+
         var path = GetLedgerPath(archiveRoot);
         if (!File.Exists(path))
         {
@@ -45,9 +60,12 @@ public sealed class ReimbursementLedgerStore
             throw new InvalidDataException("报销台账版本不受支持。");
         }
 
-        return ledger.SchemaVersion == ReimbursementLedger.CurrentSchemaVersion
+        var normalized = ledger.SchemaVersion == ReimbursementLedger.CurrentSchemaVersion
             ? ledger
             : ledger with { SchemaVersion = ReimbursementLedger.CurrentSchemaVersion };
+        await _accountSetStore.SaveReimbursementLedgerAsync(normalized, cancellationToken)
+            .ConfigureAwait(false);
+        return normalized;
     }
 
     public async Task SaveAsync(
@@ -57,33 +75,7 @@ public sealed class ReimbursementLedgerStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(archiveRoot);
         ArgumentNullException.ThrowIfNull(ledger);
-        Directory.CreateDirectory(archiveRoot);
-        var path = GetLedgerPath(archiveRoot);
-        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(
-                             temporaryPath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.None,
-                             4096,
-                             FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await JsonSerializer
-                    .SerializeAsync(stream, ledger, _jsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            File.Move(temporaryPath, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
-        }
+        await _accountSetStore.SaveReimbursementLedgerAsync(ledger, cancellationToken)
+            .ConfigureAwait(false);
     }
 }

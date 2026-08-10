@@ -8,6 +8,67 @@ namespace PaperCraft.Tests.Intelligence;
 public sealed class AiClientTests
 {
     [Fact]
+    public async Task AnthropicMessages_InterleavesLabelsAndImages()
+    {
+        var handler = new FakeHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(
+                await request.Content!.ReadAsStringAsync(cancellationToken));
+            var content = body.RootElement.GetProperty("messages")[0].GetProperty("content");
+            Assert.Equal("text", content[0].GetProperty("type").GetString());
+            Assert.Equal("【第 1 页 · 槽位 1】", content[1].GetProperty("text").GetString());
+            Assert.Equal("image", content[2].GetProperty("type").GetString());
+            Assert.Equal("image/png", content[2].GetProperty("source").GetProperty("media_type").GetString());
+            Assert.Equal("AQID", content[2].GetProperty("source").GetProperty("data").GetString());
+            return FakeHttpMessageHandler.JsonResponse(
+                """{"content":[{"type":"text","text":"{\"entries\":[]}"}]}""");
+        });
+        using var httpClient = new HttpClient(handler);
+
+        var result = await new AiClient(httpClient).SendPromptAsync(
+            ProviderProfiles.MiniMaxTokenPlan("minimax"),
+            "key",
+            new AiPrompt(
+                "读取图片",
+                Images: [new AiImageInput([1, 2, 3], "【第 1 页 · 槽位 1】")],
+                RequireJsonObject: true));
+
+        Assert.Equal("{\"entries\":[]}", result.Text);
+    }
+
+    [Fact]
+    public async Task OpenAiChatCompletions_WritesVisionAndJsonObjectRequest()
+    {
+        var handler = new FakeHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(
+                await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.Equal(
+                "json_object",
+                body.RootElement.GetProperty("response_format").GetProperty("type").GetString());
+            var content = body.RootElement.GetProperty("messages")[1].GetProperty("content");
+            Assert.Equal("text", content[0].GetProperty("type").GetString());
+            Assert.Equal("image_url", content[2].GetProperty("type").GetString());
+            Assert.Equal(
+                "data:image/jpeg;base64,AQID",
+                content[2].GetProperty("image_url").GetProperty("url").GetString());
+            return FakeHttpMessageHandler.JsonResponse(
+                """{"choices":[{"message":{"content":"{\"entries\":[]}"}}]}""");
+        });
+        using var httpClient = new HttpClient(handler);
+        var profile = ProviderProfiles.QwenFlash("qwen");
+
+        await new AiClient(httpClient).SendPromptAsync(
+            profile,
+            "key",
+            new AiPrompt(
+                "读取图片",
+                "只输出 JSON",
+                Images: [new AiImageInput([1, 2, 3], "image/jpeg", "【图片 1】")],
+                RequireJsonObject: true));
+    }
+
+    [Fact]
     public async Task AnthropicMessages_WritesCompatibleRequestAndSeparatesThinking()
     {
         var handler = new FakeHttpMessageHandler(async (request, cancellationToken) =>

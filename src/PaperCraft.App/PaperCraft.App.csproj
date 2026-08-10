@@ -14,6 +14,9 @@
     <ProjectReference Include="..\PaperCraft.Core\PaperCraft.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
+  </ItemGroup>
+  <ItemGroup>
     <Resource Include="Assets\papercraft.ico" />
   </ItemGroup>
 </Project>

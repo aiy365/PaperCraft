@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PaperCraft.App.Services.Data;
 using PaperCraft.Core;
 
 namespace PaperCraft.App.Services.Reimbursement;
@@ -13,6 +14,12 @@ public sealed class ReimbursementHistoryStore
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter() },
     };
+    private readonly AccountSetStore _accountSetStore;
+
+    public ReimbursementHistoryStore(AccountSetStore? accountSetStore = null)
+    {
+        _accountSetStore = accountSetStore ?? new AccountSetStore();
+    }
 
     public string GetHistoryPath(string archiveRoot)
     {
@@ -24,6 +31,14 @@ public sealed class ReimbursementHistoryStore
         string archiveRoot,
         CancellationToken cancellationToken = default)
     {
+        var accountSetHistory = await _accountSetStore
+            .LoadReimbursementHistoryAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (accountSetHistory is not null)
+        {
+            return accountSetHistory;
+        }
+
         var path = GetHistoryPath(archiveRoot);
         if (!File.Exists(path))
         {
@@ -51,6 +66,8 @@ public sealed class ReimbursementHistoryStore
             throw new InvalidDataException("历史报销查重库格式无效或版本不受支持。");
         }
 
+        await _accountSetStore.SaveReimbursementHistoryAsync(history, cancellationToken)
+            .ConfigureAwait(false);
         return history;
     }
 
@@ -61,33 +78,7 @@ public sealed class ReimbursementHistoryStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(archiveRoot);
         ArgumentNullException.ThrowIfNull(history);
-        Directory.CreateDirectory(archiveRoot);
-        var path = GetHistoryPath(archiveRoot);
-        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(
-                             temporaryPath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.None,
-                             4096,
-                             FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await JsonSerializer
-                    .SerializeAsync(stream, history, _jsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            File.Move(temporaryPath, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
-        }
+        await _accountSetStore.SaveReimbursementHistoryAsync(history, cancellationToken)
+            .ConfigureAwait(false);
     }
 }

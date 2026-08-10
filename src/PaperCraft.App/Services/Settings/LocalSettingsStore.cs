@@ -13,6 +13,12 @@ public sealed class ApplicationSettings
 
     public string? SelectedAiProviderId { get; set; }
 
+    public string? FallbackAiProviderId { get; set; }
+
+    public string? VisionOcrAiProviderId { get; set; }
+
+    public int ReimbursementAiRetryCount { get; set; } = 1;
+
     public string? SelectedOcrProviderId { get; set; }
 
     public string? LastPrinterName { get; set; }

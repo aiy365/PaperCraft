@@ -3,29 +3,100 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:primitives="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
         Title="报销单套打校准"
-        Width="1380"
-        Height="850"
-        MinWidth="1120"
-        MinHeight="700"
+        Icon="../Assets/papercraft.ico"
+        Width="1420"
+        Height="860"
+        MinWidth="1220"
+        MinHeight="720"
         WindowStartupLocation="CenterOwner"
         Loaded="Window_Loaded">
     <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Themes/PaperCraftTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        <Style x:Key="ActionButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}" />
+        <Style x:Key="PrimaryActionButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}" />
+        <Style x:Key="SegmentRadioStyle" TargetType="RadioButton">
+            <Setter Property="Padding" Value="11,6" />
+            <Setter Property="Foreground" Value="{StaticResource MutedInkBrush}" />
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Chrome"
+                                Margin="2,0"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource SubtleInkBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentSoftBrush}" />
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SegmentToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Padding" Value="11,6" />
+            <Setter Property="Foreground" Value="{StaticResource MutedInkBrush}" />
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Chrome"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource SubtleInkBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentSoftBrush}" />
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="StepNumberStyle" TargetType="Border">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+            <Setter Property="CornerRadius" Value="14" />
+        </Style>
         <Style x:Key="FieldCellThumbStyle" TargetType="{x:Type primitives:Thumb}">
             <Setter Property="Cursor" Value="SizeAll" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type primitives:Thumb}">
-                        <Border Background="#332563EB"
-                                BorderBrush="#2563EB"
-                                BorderThickness="1.2"
-                                CornerRadius="2">
-                            <TextBlock Margin="3,1"
-                                       VerticalAlignment="Center"
-                                       FontSize="9"
-                                       FontWeight="SemiBold"
-                                       Foreground="#1E3A8A"
-                                       Text="{Binding Label}"
-                                       TextTrimming="CharacterEllipsis" />
+                        <Border Background="#332563EB" BorderBrush="#2563EB" BorderThickness="1.2" CornerRadius="2">
+                            <TextBlock Margin="3,1" VerticalAlignment="Center" FontSize="9" FontWeight="SemiBold" Foreground="#1E3A8A" Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>
@@ -38,17 +109,8 @@
                     <ControlTemplate TargetType="{x:Type primitives:Thumb}">
                         <Grid Background="#01000000">
                             <Border Width="2" Background="#F97316" HorizontalAlignment="Center" />
-                            <Border Padding="4,1"
-                                    Background="#E6F97316"
-                                    BorderBrush="#EA580C"
-                                    BorderThickness="1"
-                                    CornerRadius="3"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Top">
-                                <TextBlock FontSize="10"
-                                           FontWeight="Bold"
-                                           Foreground="White"
-                                           Text="{Binding Label}" />
+                            <Border Padding="4,1" Background="#E6F97316" BorderBrush="#EA580C" BorderThickness="1" CornerRadius="3" HorizontalAlignment="Center" VerticalAlignment="Top">
+                                <TextBlock FontSize="10" FontWeight="Bold" Foreground="White" Text="{Binding Label}" />
                             </Border>
                         </Grid>
                     </ControlTemplate>
@@ -62,330 +124,269 @@
                     <ControlTemplate TargetType="{x:Type primitives:Thumb}">
                         <Grid Background="#01000000">
                             <Border Height="2" Background="#F97316" VerticalAlignment="Center" />
-                            <Border Padding="4,1"
-                                    Background="#E6F97316"
-                                    BorderBrush="#EA580C"
-                                    BorderThickness="1"
-                                    CornerRadius="3"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center">
-                                <TextBlock FontSize="10"
-                                           FontWeight="Bold"
-                                           Foreground="White"
-                                           Text="{Binding Label}" />
+                            <Border Padding="4,1" Background="#E6F97316" BorderBrush="#EA580C" BorderThickness="1" CornerRadius="3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <TextBlock FontSize="10" FontWeight="Bold" Foreground="White" Text="{Binding Label}" />
                             </Border>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="16">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="360" />
-            <ColumnDefinition Width="14" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+
+    <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Border Padding="18"
-                Background="#F8FAFC"
-                BorderBrush="#D9E2EF"
-                BorderThickness="1"
-                CornerRadius="10">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <TextBlock FontSize="22"
-                               FontWeight="Bold"
-                               Foreground="#0F172A"
-                               Text="正交格网校准" />
-                    <TextBlock Margin="0,6,0,16"
-                               Foreground="#64748B"
-                               TextWrapping="Wrap"
-                               Text="先用蓝色格子圈准每个内容，再用 1–6 / A–F 直线校准打印机。横竖轴分别修正，不旋转、不斜切。" />
-
-                    <TextBlock Margin="0,0,0,5"
-                               FontWeight="SemiBold"
-                               Text="报销单打印机" />
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right"
-                                Margin="8,0,0,0"
-                                MinHeight="30"
-                                Padding="10,3"
-                                Content="刷新"
-                                Click="RefreshPrinters_Click" />
-                        <ComboBox x:Name="PrinterCombo"
-                                  MinHeight="30"
-                                  DisplayMemberPath="Name" />
-                    </DockPanel>
-
-                    <Border Margin="0,16,0,0"
-                            Padding="12"
-                            Background="White"
-                            BorderBrush="#D9E2EF"
-                            BorderThickness="1"
-                            CornerRadius="8">
-                        <StackPanel>
-                            <TextBlock FontSize="15"
-                                       FontWeight="SemiBold"
-                                       Text="① 导入空白报销单" />
-                            <TextBlock Margin="0,4,0,3"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap"
-                                       Text="框选四角后，在右侧拖动蓝色内容格；双击单格可复位。" />
-                            <TextBlock x:Name="BlankStatusText"
-                                       Margin="0,3,0,8"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap"
-                                       Text="尚未导入" />
-                            <WrapPanel>
-                                <Button MinWidth="82"
-                                        Padding="10,4"
-                                        Content="导入并框选"
-                                        Click="ImportBlank_Click" />
-                                <Button Margin="8,0,0,0"
-                                        Padding="10,4"
-                                        Content="重选四角"
-                                        Click="ReframeBlank_Click" />
-                                <Button Margin="8,0,0,0"
-                                        Padding="10,4"
-                                        Content="清除"
-                                        Click="ClearBlank_Click" />
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Margin="0,10,0,0"
-                            Padding="12"
-                            Background="White"
-                            BorderBrush="#D9E2EF"
-                            BorderThickness="1"
-                            CornerRadius="8">
-                        <StackPanel>
-                            <TextBlock FontSize="15"
-                                       FontWeight="SemiBold"
-                                       Text="② 打印正交校准格" />
-                            <TextBlock Margin="0,4,0,8"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap"
-                                       Text="在普通白纸上打印蓝色直线，完整拍摄或扫描后导入。" />
-                            <Button x:Name="PrintTestButton"
-                                    Height="34"
-                                    Background="#2563EB"
-                                    Foreground="White"
-                                    Content="打印 1–6 / A–F 校准格"
-                                    Click="PrintTest_Click" />
-                            <TextBlock x:Name="PrintedStatusText"
-                                       Margin="0,9,0,8"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap"
-                                       Text="尚未导入实测图片" />
-                            <WrapPanel>
-                                <Button MinWidth="82"
-                                        Padding="10,4"
-                                        Content="导入并框选"
-                                        Click="ImportPrinted_Click" />
-                                <Button Margin="8,0,0,0"
-                                        Padding="10,4"
-                                        Content="重选四角"
-                                        Click="ReframePrinted_Click" />
-                                <Button Margin="8,0,0,0"
-                                        Padding="10,4"
-                                        Content="清除"
-                                        Click="ClearPrinted_Click" />
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Margin="0,10,0,0"
-                            Padding="12"
-                            Background="#EFF6FF"
-                            BorderBrush="#BFDBFE"
-                            BorderThickness="1"
-                            CornerRadius="8">
-                        <StackPanel>
-                            <TextBlock FontSize="15"
-                                       FontWeight="SemiBold"
-                                       Foreground="#1E3A8A"
-                                       Text="③ 把橙色格线拖到蓝色实测线中心" />
-                            <TextBlock x:Name="GridStatusText"
-                                       Margin="0,5,0,9"
-                                       Foreground="#475569"
-                                       TextWrapping="Wrap"
-                                       Text="尚未校准；默认格线与打印目标一致。" />
-                            <Button Padding="10,5"
-                                    Content="重置 1–6 / A–F 格线"
-                                    Click="ResetGrid_Click" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Margin="0,10,0,0"
-                            Padding="12"
-                            Background="White"
-                            BorderBrush="#D9E2EF"
-                            BorderThickness="1"
-                            CornerRadius="8">
-                        <StackPanel>
-                            <TextBlock FontSize="15"
-                                       FontWeight="SemiBold"
-                                       Text="④ 保存并复核" />
-                            <TextBlock Margin="0,4,0,8"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap"
-                                       Text="保存全部校准后，可打印一张已校正格网肉眼复核；复核格不再导入计算。" />
-                            <Button x:Name="PrintVerificationButton"
-                                    Padding="10,5"
-                                    Content="打印复核格"
-                                    Click="PrintVerification_Click" />
-                        </StackPanel>
-                    </Border>
-
-                    <Expander Margin="0,14,0,0"
-                              Header="高级：纸张与整体微调"
-                              IsExpanded="False">
-                        <StackPanel Margin="0,8,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="92" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="34" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" VerticalAlignment="Center" Text="纸张宽" />
-                                <TextBox x:Name="WidthBox" Grid.Row="0" Grid.Column="1" Margin="0,3" TextChanged="CalibrationTextBox_TextChanged" />
-                                <TextBlock Grid.Row="0" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
-                                <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="纸张高" />
-                                <TextBox x:Name="HeightBox" Grid.Row="1" Grid.Column="1" Margin="0,3" TextChanged="CalibrationTextBox_TextChanged" />
-                                <TextBlock Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
-                                <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="整体横移" />
-                                <TextBox x:Name="OffsetXBox" Grid.Row="2" Grid.Column="1" Margin="0,3" TextChanged="CalibrationTextBox_TextChanged" />
-                                <TextBlock Grid.Row="2" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
-                                <TextBlock Grid.Row="3" VerticalAlignment="Center" Text="整体纵移" />
-                                <TextBox x:Name="OffsetYBox" Grid.Row="3" Grid.Column="1" Margin="0,3" TextChanged="CalibrationTextBox_TextChanged" />
-                                <TextBlock Grid.Row="3" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
-                                <TextBlock Grid.Row="4" VerticalAlignment="Center" Text="整体缩放" />
-                                <TextBox x:Name="ScaleBox" Grid.Row="4" Grid.Column="1" Margin="0,3" TextChanged="CalibrationTextBox_TextChanged" />
-                                <TextBlock Grid.Row="4" Grid.Column="2" VerticalAlignment="Center" Text="倍" />
-                            </Grid>
-                            <Button Margin="0,10,0,0"
-                                    MinHeight="30"
-                                    Content="重置所有内容格位置"
-                                    Click="ResetFieldOffsets_Click" />
-                        </StackPanel>
-                    </Expander>
-
-                </StackPanel>
-            </ScrollViewer>
-        </Border>
-
-        <Border Grid.Column="2"
-                Padding="14"
-                Background="#EAF0F7"
-                BorderBrush="#D9E2EF"
-                BorderThickness="1"
-                CornerRadius="10">
+        <Border Padding="20,14" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
             <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Left">
-                        <TextBlock FontSize="15"
-                                   FontWeight="SemiBold"
-                                   Text="校准预览" />
-                        <TextBlock Margin="0,4,0,0"
-                                   Foreground="#64748B"
-                                   Text="蓝色内容格和校准格线仅用于编辑，绝不会打印在报销单上。" />
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource WindowHeading}" Text="套打校准" />
+                    <TextBlock Margin="0,4,0,0" Style="{StaticResource MutedBodyText}" Text="依次定位内容、测量打印偏差并复核；蓝色内容格和橙色参考线只用于编辑。" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="报销单打印机" />
+                    <StackPanel Orientation="Horizontal">
+                        <ComboBox x:Name="PrinterCombo" Width="250" Height="34" ItemTemplate="{StaticResource NamedItemTemplate}" />
+                        <Button Margin="8,0,0,0" Style="{StaticResource ActionButton}" Content="刷新" Click="RefreshPrinters_Click" />
                     </StackPanel>
-                    <StackPanel DockPanel.Dock="Right"
-                                Orientation="Horizontal">
-                        <ToggleButton x:Name="DragAllFieldsToggle"
-                                      Margin="8,0,6,0"
-                                      Padding="10,5"
-                                      VerticalContentAlignment="Center"
-                                      Content="整体拖动" />
-                        <RadioButton x:Name="BlankModeRadio"
-                                     Margin="6,0,0,0"
-                                     Padding="8,5"
-                                     VerticalContentAlignment="Center"
-                                     GroupName="PreviewMode"
-                                     Content="空白单·圈内容"
-                                     Tag="Blank"
-                                     IsChecked="True"
-                                     Checked="PreviewMode_Checked" />
-                        <RadioButton x:Name="PrintedModeRadio"
-                                     Margin="8,0,0,0"
-                                     Padding="8,5"
-                                     VerticalContentAlignment="Center"
-                                     GroupName="PreviewMode"
-                                     Content="实测图·拉格线"
-                                     Tag="Printed"
-                                     Checked="PreviewMode_Checked" />
-                        <RadioButton x:Name="CompareModeRadio"
-                                     Margin="8,0,0,0"
-                                     Padding="8,5"
-                                     VerticalContentAlignment="Center"
-                                     GroupName="PreviewMode"
-                                     Content="叠加对照"
-                                     Tag="Compare"
-                                     Checked="PreviewMode_Checked" />
-                    </StackPanel>
-                </DockPanel>
-
-                <Border Grid.Row="2"
-                        Padding="18"
-                        Background="#CBD5E1"
-                        ClipToBounds="True">
-                    <Viewbox Stretch="Uniform">
-                        <Border Background="White"
-                                BorderBrush="#94A3B8"
-                                BorderThickness="1">
-                            <Grid x:Name="PreviewSurface"
-                                  Background="White"
-                                  ClipToBounds="True">
-                                <Image x:Name="PreviewImage" Stretch="Fill" />
-                                <Canvas x:Name="FieldOverlayCanvas" />
-                                <Canvas x:Name="GridOverlayCanvas" />
-                            </Grid>
-                        </Border>
-                    </Viewbox>
-                </Border>
+                </StackPanel>
             </Grid>
         </Border>
 
-        <DockPanel Grid.Row="1"
-                   Grid.ColumnSpan="3"
-                   Margin="0,12,0,0">
-            <StackPanel DockPanel.Dock="Right"
-                        Orientation="Horizontal">
-                <Button MinWidth="118"
-                        Padding="12,5"
-                        Background="#0F766E"
-                        BorderBrush="#0F766E"
-                        Foreground="White"
-                        Content="保存全部校准"
-                        Click="Save_Click" />
-                <Button Margin="8,0,0,0"
-                        MinWidth="90"
-                        Padding="12,5"
-                        Content="关闭"
-                        Click="Close_Click" />
-            </StackPanel>
-            <TextBlock x:Name="StatusText"
-                       VerticalAlignment="Center"
-                       Foreground="#64748B"
-                       Text="正在加载校准设置…" />
-        </DockPanel>
+        <Grid Grid.Row="1" Margin="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="360" />
+                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Style="{StaticResource PanelCard}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Padding="14,12" Background="{StaticResource SurfaceLowBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" CornerRadius="12,12,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionHeading}" Text="校准流程" />
+                                <TextBlock Margin="0,3,0,0" Style="{StaticResource MutedBodyText}" FontSize="11" Text="一次只处理当前步骤，完成后继续向下。" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Padding="8,3" Background="{StaticResource AccentSoftBrush}" CornerRadius="10" VerticalAlignment="Center">
+                                <TextBlock FontSize="10" Foreground="{StaticResource AccentBrush}" Text="4 步" />
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <ScrollViewer Grid.Row="1" Padding="10" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <Border BorderBrush="#DBE5F1" BorderThickness="1" CornerRadius="8">
+                                <Expander x:Name="StepOneExpander" Padding="11" IsExpanded="True" Expanded="StepExpander_OnExpanded">
+                                    <Expander.Header>
+                                        <Grid Width="295">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="38" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource StepNumberStyle}">
+                                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#1D4ED8" Text="1" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" Text="定位表单内容" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="10" Foreground="#64748B" Text="导入空白单并圈准内容格" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Margin="38,10,0,2">
+                                        <TextBlock Foreground="#64748B" TextWrapping="Wrap" Text="导入未打印的空白报销单，框选四角拉正后，在右侧拖动蓝色内容格。" />
+                                        <TextBlock x:Name="BlankStatusText" Margin="0,7,0,8" Foreground="#475569" FontSize="11" TextWrapping="Wrap" Text="尚未导入" />
+                                        <WrapPanel>
+                                            <Button Style="{StaticResource PrimaryActionButton}" Content="导入空白单" Click="ImportBlank_Click" />
+                                            <Button Margin="7,0,0,0" Style="{StaticResource ActionButton}" Content="重选四角" Click="ReframeBlank_Click" />
+                                            <Button Margin="7,0,0,0" Style="{StaticResource ActionButton}" Content="清除" Click="ClearBlank_Click" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Expander>
+                            </Border>
+
+                            <Border Margin="0,8,0,0" BorderBrush="#DBE5F1" BorderThickness="1" CornerRadius="8">
+                                <Expander x:Name="StepTwoExpander" Padding="11" IsExpanded="False" Expanded="StepExpander_OnExpanded">
+                                    <Expander.Header>
+                                        <Grid Width="295">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="38" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource StepNumberStyle}">
+                                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#1D4ED8" Text="2" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" Text="测量打印偏差" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="10" Foreground="#64748B" Text="打印格线并导入实测结果" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Margin="38,10,0,2">
+                                        <TextBlock Foreground="#64748B" TextWrapping="Wrap" Text="在普通白纸上打印测量格，再完整拍摄或扫描后导入。" />
+                                        <Button x:Name="PrintTestButton" Margin="0,9,0,0" Style="{StaticResource PrimaryActionButton}" Content="打印 1–6 / A–F 测量格" Click="PrintTest_Click" />
+                                        <TextBlock x:Name="PrintedStatusText" Margin="0,8,0,8" Foreground="#475569" FontSize="11" TextWrapping="Wrap" Text="尚未导入实测图片" />
+                                        <WrapPanel>
+                                            <Button Style="{StaticResource ActionButton}" Content="导入实测图" Click="ImportPrinted_Click" />
+                                            <Button Margin="7,0,0,0" Style="{StaticResource ActionButton}" Content="重选四角" Click="ReframePrinted_Click" />
+                                            <Button Margin="7,0,0,0" Style="{StaticResource ActionButton}" Content="清除" Click="ClearPrinted_Click" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Expander>
+                            </Border>
+
+                            <Border Margin="0,8,0,0" BorderBrush="#BFDBFE" BorderThickness="1" Background="#F8FBFF" CornerRadius="8">
+                                <Expander x:Name="StepThreeExpander" Padding="11" IsExpanded="False" Expanded="StepExpander_OnExpanded">
+                                    <Expander.Header>
+                                        <Grid Width="295">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="38" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource StepNumberStyle}" Background="#DBEAFE">
+                                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#1D4ED8" Text="3" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" Text="修正横纵线位" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="10" Foreground="#64748B" Text="把橙线拖到蓝色实测线中心" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Margin="38,10,0,2">
+                                        <TextBlock x:Name="GridStatusText" Foreground="#475569" FontSize="11" TextWrapping="Wrap" Text="尚未校准；默认格线与打印目标一致。" />
+                                        <Button Margin="0,9,0,0" Style="{StaticResource ActionButton}" Content="重置 1–6 / A–F 格线" Click="ResetGrid_Click" />
+                                    </StackPanel>
+                                </Expander>
+                            </Border>
+
+                            <Border Margin="0,8,0,0" BorderBrush="#DBE5F1" BorderThickness="1" CornerRadius="8">
+                                <Expander x:Name="StepFourExpander" Padding="11" IsExpanded="False" Expanded="StepExpander_OnExpanded">
+                                    <Expander.Header>
+                                        <Grid Width="295">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="38" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{StaticResource StepNumberStyle}">
+                                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#1D4ED8" Text="4" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" Text="保存并复核" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="10" Foreground="#64748B" Text="保存校准并打印最终检查页" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Margin="38,10,0,2">
+                                        <TextBlock Foreground="#64748B" TextWrapping="Wrap" Text="先保存全部校准，再打印一张复核格肉眼确认；复核格不再导入计算。" />
+                                        <Button x:Name="PrintVerificationButton" Margin="0,9,0,0" Style="{StaticResource ActionButton}" Content="打印校正复核格" Click="PrintVerification_Click" />
+                                    </StackPanel>
+                                </Expander>
+                            </Border>
+
+                            <Expander Margin="2,11,2,0" Header="高级：纸张与整体微调" IsExpanded="False">
+                                <StackPanel Margin="0,9,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="82" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="32" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock VerticalAlignment="Center" Text="纸张宽" />
+                                        <TextBox x:Name="WidthBox" Grid.Column="1" Margin="0,3" Padding="7,4" TextChanged="CalibrationTextBox_TextChanged" />
+                                        <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="mm" />
+                                        <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="纸张高" />
+                                        <TextBox x:Name="HeightBox" Grid.Row="1" Grid.Column="1" Margin="0,3" Padding="7,4" TextChanged="CalibrationTextBox_TextChanged" />
+                                        <TextBlock Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
+                                        <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="整体横移" />
+                                        <TextBox x:Name="OffsetXBox" Grid.Row="2" Grid.Column="1" Margin="0,3" Padding="7,4" TextChanged="CalibrationTextBox_TextChanged" />
+                                        <TextBlock Grid.Row="2" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
+                                        <TextBlock Grid.Row="3" VerticalAlignment="Center" Text="整体纵移" />
+                                        <TextBox x:Name="OffsetYBox" Grid.Row="3" Grid.Column="1" Margin="0,3" Padding="7,4" TextChanged="CalibrationTextBox_TextChanged" />
+                                        <TextBlock Grid.Row="3" Grid.Column="2" VerticalAlignment="Center" Text="mm" />
+                                        <TextBlock Grid.Row="4" VerticalAlignment="Center" Text="整体缩放" />
+                                        <TextBox x:Name="ScaleBox" Grid.Row="4" Grid.Column="1" Margin="0,3" Padding="7,4" TextChanged="CalibrationTextBox_TextChanged" />
+                                        <TextBlock Grid.Row="4" Grid.Column="2" VerticalAlignment="Center" Text="倍" />
+                                    </Grid>
+                                    <Button Margin="0,9,0,0" Style="{StaticResource ActionButton}" Content="重置所有内容格位置" Click="ResetFieldOffsets_Click" />
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource PanelCard}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Padding="14,11" Background="{StaticResource SurfaceLowBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" CornerRadius="12,12,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SectionHeading}" Text="校准画布" />
+                                <TextBlock Margin="0,3,0,0" Style="{StaticResource MutedBodyText}" FontSize="11" Text="拖动蓝色内容格或橙色格线；双击单格可复位。" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ToggleButton x:Name="DragAllFieldsToggle" Margin="0,0,8,0" Style="{StaticResource SegmentToggleStyle}" Content="整体拖动" />
+                                <RadioButton x:Name="BlankModeRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PreviewMode" Content="空白单" Tag="Blank" IsChecked="True" Checked="PreviewMode_Checked" />
+                                <RadioButton x:Name="PrintedModeRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PreviewMode" Content="实测图" Tag="Printed" Checked="PreviewMode_Checked" />
+                                <RadioButton x:Name="CompareModeRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="PreviewMode" Content="叠加对照" Tag="Compare" Checked="PreviewMode_Checked" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Row="1" Margin="14" Padding="16" Background="{StaticResource CanvasBrush}" CornerRadius="8" ClipToBounds="True">
+                        <Viewbox Stretch="Uniform">
+                            <Border Background="White" BorderBrush="#94A3B8" BorderThickness="1">
+                                <Grid x:Name="PreviewSurface" Background="White" ClipToBounds="True">
+                                    <Image x:Name="PreviewImage" Stretch="Fill" />
+                                    <Canvas x:Name="FieldOverlayCanvas" />
+                                    <Canvas x:Name="GridOverlayCanvas" />
+                                </Grid>
+                            </Border>
+                        </Viewbox>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2" Padding="18,10" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button MinWidth="122" Style="{StaticResource PrimaryActionButton}" Content="保存全部校准" Click="Save_Click" />
+                    <Button Margin="8,0,0,0" MinWidth="88" Style="{StaticResource ActionButton}" Content="关闭" Click="Close_Click" />
+                </StackPanel>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#475569" Text="正在加载校准设置…" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
     </Grid>
 </Window>

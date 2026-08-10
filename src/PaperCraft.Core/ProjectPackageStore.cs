@@ -61,32 +61,30 @@ public static class ProjectPackageStore
 {
     public const string ManifestEntryName = "manifest.json";
 
-    public static Task SaveAsync(
-        string path,
+    public static async Task<byte[]> ToBytesAsync(
         ProjectPackage package,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(package);
-        return AtomicFile.WriteAsync(
-            path,
-            (stream, token) => WritePackageAsync(stream, package, token),
-            cancellationToken);
+        using var stream = new MemoryStream();
+        await WritePackageAsync(stream, package, cancellationToken).ConfigureAwait(false);
+        return stream.ToArray();
     }
 
     public static async Task<ProjectPackage> LoadAsync(
-        string path,
+        ReadOnlyMemory<byte> content,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        using var stream = new MemoryStream(content.ToArray(), writable: false);
+        return await LoadAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
 
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            bufferSize: 64 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
+    public static async Task<ProjectPackage> LoadAsync(
+        Stream stream,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
 
         var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
         foreach (var entry in archive.Entries.Where(entry => !entry.FullName.EndsWith('/')))

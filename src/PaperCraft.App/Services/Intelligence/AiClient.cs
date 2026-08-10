@@ -214,6 +214,39 @@ public sealed class AiClient
         AiProviderProfile profile,
         AiPrompt prompt)
     {
+        object content = prompt.Text;
+        if (prompt.Images is { Count: > 0 })
+        {
+            var blocks = new List<Dictionary<string, object?>>
+            {
+                new()
+                {
+                    ["type"] = "text",
+                    ["text"] = prompt.Text,
+                },
+            };
+            foreach (var image in prompt.Images)
+            {
+                blocks.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "text",
+                    ["text"] = image.Label,
+                });
+                blocks.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "image",
+                    ["source"] = new Dictionary<string, object?>
+                    {
+                        ["type"] = "base64",
+                        ["media_type"] = image.MediaType,
+                        ["data"] = Convert.ToBase64String(image.Content),
+                    },
+                });
+            }
+
+            content = blocks;
+        }
+
         var body = new Dictionary<string, object?>
         {
             ["model"] = profile.Model,
@@ -224,7 +257,7 @@ public sealed class AiClient
                 new Dictionary<string, object?>
                 {
                     ["role"] = "user",
-                    ["content"] = prompt.Text,
+                    ["content"] = content,
                 },
             },
         };
@@ -236,20 +269,51 @@ public sealed class AiClient
         AiProviderProfile profile,
         AiPrompt prompt)
     {
-        var messages = new List<Dictionary<string, string>>();
+        var messages = new List<Dictionary<string, object?>>();
         if (!string.IsNullOrWhiteSpace(prompt.SystemPrompt))
         {
-            messages.Add(new Dictionary<string, string>
+            messages.Add(new Dictionary<string, object?>
             {
                 ["role"] = "system",
                 ["content"] = prompt.SystemPrompt,
             });
         }
 
-        messages.Add(new Dictionary<string, string>
+        object userContent = prompt.Text;
+        if (prompt.Images is { Count: > 0 })
+        {
+            var blocks = new List<Dictionary<string, object?>>
+            {
+                new()
+                {
+                    ["type"] = "text",
+                    ["text"] = prompt.Text,
+                },
+            };
+            foreach (var image in prompt.Images)
+            {
+                blocks.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "text",
+                    ["text"] = image.Label,
+                });
+                blocks.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "image_url",
+                    ["image_url"] = new Dictionary<string, object?>
+                    {
+                        ["url"] = $"data:{image.MediaType};base64,{Convert.ToBase64String(image.Content)}",
+                    },
+                });
+            }
+
+            userContent = blocks;
+        }
+
+        messages.Add(new Dictionary<string, object?>
         {
             ["role"] = "user",
-            ["content"] = prompt.Text,
+            ["content"] = userContent,
         });
 
         var body = new Dictionary<string, object?>
@@ -264,6 +328,14 @@ public sealed class AiClient
             body["temperature"] = prompt.Temperature;
         }
 
+        if (prompt.RequireJsonObject)
+        {
+            body["response_format"] = new Dictionary<string, object?>
+            {
+                ["type"] = "json_object",
+            };
+        }
+
         return body;
     }
 
@@ -271,10 +343,45 @@ public sealed class AiClient
         AiProviderProfile profile,
         AiPrompt prompt)
     {
+        object input = prompt.Text;
+        if (prompt.Images is { Count: > 0 })
+        {
+            var content = new List<Dictionary<string, object?>>
+            {
+                new()
+                {
+                    ["type"] = "input_text",
+                    ["text"] = prompt.Text,
+                },
+            };
+            foreach (var image in prompt.Images)
+            {
+                content.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "input_text",
+                    ["text"] = image.Label,
+                });
+                content.Add(new Dictionary<string, object?>
+                {
+                    ["type"] = "input_image",
+                    ["image_url"] = $"data:{image.MediaType};base64,{Convert.ToBase64String(image.Content)}",
+                });
+            }
+
+            input = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["role"] = "user",
+                    ["content"] = content,
+                },
+            };
+        }
+
         var body = new Dictionary<string, object?>
         {
             ["model"] = profile.Model,
-            ["input"] = prompt.Text,
+            ["input"] = input,
             ["max_output_tokens"] = prompt.MaxOutputTokens,
             ["stream"] = false,
         };
@@ -286,6 +393,17 @@ public sealed class AiClient
         if (prompt.Temperature is not null)
         {
             body["temperature"] = prompt.Temperature;
+        }
+
+        if (prompt.RequireJsonObject)
+        {
+            body["text"] = new Dictionary<string, object?>
+            {
+                ["format"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "json_object",
+                },
+            };
         }
 
         return body;
@@ -628,6 +746,28 @@ public sealed class AiClient
         if (prompt.MaxOutputTokens <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(prompt), "MaxOutputTokens must be positive.");
+        }
+
+        if (prompt.Images is not null)
+        {
+            foreach (var image in prompt.Images)
+            {
+                ArgumentNullException.ThrowIfNull(image);
+                if (image.Content.Length == 0)
+                {
+                    throw new ArgumentException("AI image content cannot be empty.", nameof(prompt));
+                }
+
+                if (!image.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException("AI image media type must start with image/.", nameof(prompt));
+                }
+
+                if (string.IsNullOrWhiteSpace(image.Label))
+                {
+                    throw new ArgumentException("AI image label is required.", nameof(prompt));
+                }
+            }
         }
     }
 }

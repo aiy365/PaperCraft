@@ -1,15 +1,20 @@
+using PaperCraft.App.Services.Data;
 using PaperCraft.App.Services.Reimbursement;
 using PaperCraft.Core;
+using System.Text.Json;
 
 namespace PaperCraft.Tests.App;
 
 public sealed class ReimbursementLedgerStoreTests
 {
     [Fact]
-    public async Task LedgerStore_RoundTripsLedgerInArchiveRoot()
+    public async Task LedgerStore_RoundTripsLedgerInAccountSet()
     {
         using var temporary = new TemporaryDirectory();
-        var store = new ReimbursementLedgerStore();
+        var accountSet = new AccountSetStore(
+            Path.Combine(temporary.Path, "account-set.db"),
+            Path.Combine(temporary.Path, "backups"));
+        var store = new ReimbursementLedgerStore(accountSet);
         var timestamp = new DateTimeOffset(2026, 8, 3, 10, 0, 0, TimeSpan.FromHours(8));
         var entry = new ReimbursementEntry(
             Guid.NewGuid(),
@@ -32,7 +37,7 @@ public sealed class ReimbursementLedgerStoreTests
         Assert.Single(loaded.Entries);
         Assert.Equal("办公用品", loaded.Entries[0].Category);
         Assert.Equal(ReimbursementStatus.Printed, loaded.Entries[0].Status);
-        Assert.True(File.Exists(Path.Combine(temporary.Path, ReimbursementLedgerStore.LedgerFileName)));
+        Assert.True((await accountSet.GetSnapshotAsync()).DatabaseSizeBytes > 0);
     }
 
     [Fact]
@@ -61,6 +66,34 @@ public sealed class ReimbursementLedgerStoreTests
         Assert.Equal(43, removed.NextNumber);
     }
 
+    [Fact]
+    public async Task LedgerStore_ImportsLegacyJsonOnceAndThenReadsAccountSet()
+    {
+        using var temporary = new TemporaryDirectory();
+        var accountSet = new AccountSetStore(
+            Path.Combine(temporary.Path, "account-set.db"),
+            Path.Combine(temporary.Path, "backups"));
+        var entry = new ReimbursementEntry(
+            Guid.NewGuid(),
+            31,
+            "其他",
+            "260806",
+            "旧版台账记录",
+            99.90m,
+            "人工录入");
+        var legacyLedger = ReimbursementLedger.Empty().AddPrintedEntries([entry]);
+        var legacyPath = Path.Combine(temporary.Path, ReimbursementLedgerStore.LedgerFileName);
+        await File.WriteAllTextAsync(legacyPath, JsonSerializer.Serialize(legacyLedger));
+        var store = new ReimbursementLedgerStore(accountSet);
+
+        var imported = await store.LoadAsync(temporary.Path);
+        File.Delete(legacyPath);
+        var reopened = await new ReimbursementLedgerStore(accountSet).LoadAsync(temporary.Path);
+
+        Assert.Equal("旧版台账记录", Assert.Single(imported.Entries).Summary);
+        Assert.Equal("旧版台账记录", Assert.Single(reopened.Entries).Summary);
+    }
+
     private sealed class TemporaryDirectory : IDisposable
     {
         public TemporaryDirectory()
@@ -75,6 +108,7 @@ public sealed class ReimbursementLedgerStoreTests
 
         public void Dispose()
         {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (Directory.Exists(Path))
             {
                 Directory.Delete(Path, recursive: true);

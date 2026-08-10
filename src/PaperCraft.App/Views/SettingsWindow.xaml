@@ -3,19 +3,18 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="PaperCraft 设置"
         Icon="../Assets/papercraft.ico"
-        Width="1080"
-        Height="740"
+        Width="1120"
+        Height="780"
         MinWidth="920"
         MinHeight="640"
         WindowStartupLocation="CenterOwner"
         Loaded="SettingsWindow_OnLoaded"
         Closed="SettingsWindow_OnClosed">
     <Window.Resources>
-        <SolidColorBrush x:Key="SettingsInkBrush" Color="#172033" />
-        <SolidColorBrush x:Key="SettingsMutedBrush" Color="#64748B" />
-        <SolidColorBrush x:Key="SettingsAccentBrush" Color="#2563EB" />
-        <SolidColorBrush x:Key="SettingsBorderBrush" Color="#D9E1EC" />
-        <SolidColorBrush x:Key="SettingsPanelBrush" Color="#F8FAFC" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Themes/PaperCraftTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
         <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
@@ -34,21 +33,52 @@
             <Setter Property="Foreground" Value="{StaticResource SettingsInkBrush}" />
             <Setter Property="Margin" Value="0,0,0,8" />
         </Style>
-        <Style x:Key="SubtleButtonStyle" TargetType="Button">
+        <Style x:Key="SubtleButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource SecondaryButton}">
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Padding" Value="12,5" />
             <Setter Property="Margin" Value="0,0,8,0" />
         </Style>
         <Style x:Key="AccentButtonStyle"
                TargetType="Button"
-               BasedOn="{StaticResource SubtleButtonStyle}">
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="Background" Value="{StaticResource SettingsAccentBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource SettingsAccentBrush}" />
+               BasedOn="{StaticResource PrimaryButton}" />
+        <Style x:Key="SettingsNavTabStyle" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource SettingsMutedBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Margin" Value="0,2" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="NavItem"
+                                MinWidth="172"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="7">
+                            <ContentPresenter ContentSource="Header"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavItem" Property="Background" Value="#F1F5F9" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource SettingsAccentBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter TargetName="NavItem" Property="Background" Value="#E8F0FE" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
+        </ResourceDictionary>
     </Window.Resources>
 
-    <Grid Background="White">
+    <Grid Background="{StaticResource AppBackgroundBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -57,22 +87,129 @@
 
         <Border Grid.Row="0"
                 Padding="20,13"
-                Background="{StaticResource SettingsPanelBrush}"
+                Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource SettingsBorderBrush}"
                 BorderThickness="0,0,0,1">
             <StackPanel>
-                <TextBlock FontSize="20"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource SettingsInkBrush}"
+                <TextBlock Style="{StaticResource WindowHeading}"
                            Text="设置" />
                 <TextBlock Margin="0,3,0,0"
                            Foreground="{StaticResource SettingsMutedBrush}"
-                           Text="自定义纸张与连接配置保存在本机；Key 与腾讯云凭据使用当前 Windows 用户的数据保护加密。" />
+                           Text="账套与备份、打印纸张、报销及智能连接集中管理；密钥仍使用当前 Windows 用户的数据保护加密。" />
             </StackPanel>
         </Border>
 
-        <TabControl Grid.Row="1" Margin="14">
-            <TabItem Header="纸张">
+        <TabControl Grid.Row="1"
+                    Margin="14"
+                    Padding="12,0,0,0"
+                    Background="{StaticResource AppBackgroundBrush}"
+                    BorderThickness="0"
+                    TabStripPlacement="Left"
+                    ItemContainerStyle="{StaticResource SettingsNavTabStyle}">
+            <TabItem Header="账套与备份">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="18,8,18,18">
+                        <TextBlock FontSize="20"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource SettingsInkBrush}"
+                                   Text="账套与备份" />
+                        <TextBlock Margin="0,5,0,18"
+                                   Foreground="{StaticResource SettingsMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="软件与数据彼此独立：当前账套保存唯一工作台、素材副本、OCR 和 AI 结果，关闭软件前无需手动保存。" />
+
+                        <Border Padding="20"
+                                Background="{StaticResource SettingsPanelBrush}"
+                                BorderBrush="{StaticResource SettingsBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="9">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,16">
+                                    <StackPanel DockPanel.Dock="Left">
+                                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="当前账套" />
+                                        <TextBlock Foreground="{StaticResource SettingsMutedBrush}"
+                                                   Text="自动保存已开启 · 每次写入使用数据库事务" />
+                                    </StackPanel>
+                                    <Border DockPanel.Dock="Right"
+                                            Padding="10,5"
+                                            Background="#DCFCE7"
+                                            CornerRadius="12">
+                                        <TextBlock Foreground="#15803D"
+                                                   FontWeight="SemiBold"
+                                                   Text="运行中" />
+                                    </Border>
+                                </DockPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="130" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Foreground="{StaticResource SettingsMutedBrush}" Text="工作台状态" />
+                                    <TextBlock x:Name="WorkspaceStateText" Grid.Column="1" FontWeight="SemiBold" Text="—" />
+                                    <TextBlock Grid.Column="2" Foreground="{StaticResource SettingsMutedBrush}" Text="账套大小" />
+                                    <TextBlock x:Name="AccountSetDatabaseSizeText" Grid.Column="3" FontWeight="SemiBold" Text="—" />
+                                    <TextBlock Grid.Row="1" Margin="0,12,0,0" Foreground="{StaticResource SettingsMutedBrush}" Text="上次备份" />
+                                    <TextBlock x:Name="AccountSetLastBackupText" Grid.Row="1" Grid.Column="1" Margin="0,12,0,0" FontWeight="SemiBold" Text="—" />
+                                    <TextBlock Grid.Row="2" Margin="0,12,0,0" Foreground="{StaticResource SettingsMutedBrush}" Text="账套文件" />
+                                    <TextBlock x:Name="AccountSetDatabasePathText"
+                                               Grid.Row="2"
+                                               Grid.Column="1"
+                                               Grid.ColumnSpan="3"
+                                               Margin="0,12,0,0"
+                                               Foreground="{StaticResource SettingsInkBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <StackPanel Margin="0,18,0,0" Orientation="Horizontal">
+                                    <Button Style="{StaticResource AccentButtonStyle}"
+                                            Content="立即备份"
+                                            Click="BackupAccountSet_OnClick" />
+                                    <Button Style="{StaticResource SubtleButtonStyle}"
+                                            Content="打开数据目录"
+                                            Click="OpenAccountSetDataFolder_OnClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,14,0,0"
+                                Padding="20"
+                                Background="White"
+                                BorderBrush="{StaticResource SettingsBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="9">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="账套备份与恢复" />
+                                <TextBlock Foreground="{StaticResource SettingsMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Text="备份包含当前工作台、素材副本、报销台账和历史查重索引。恢复前会自动保存当前账套，避免误操作无法返回。" />
+                                <TextBlock x:Name="AccountSetBackupPathText"
+                                           Margin="0,12,0,0"
+                                           Foreground="{StaticResource SettingsInkBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <StackPanel Margin="0,16,0,0" Orientation="Horizontal">
+                                    <Button Style="{StaticResource SubtleButtonStyle}"
+                                            Content="查看备份"
+                                            Click="OpenAccountSetBackupFolder_OnClick" />
+                                    <Button Style="{StaticResource SubtleButtonStyle}"
+                                            Content="从备份恢复…"
+                                            Click="RestoreAccountSet_OnClick" />
+                                </StackPanel>
+                                <TextBlock x:Name="AccountSetActionStatus"
+                                           Margin="0,12,0,0"
+                                           Foreground="{StaticResource SettingsMutedBrush}"
+                                           Text="备份操作只在你明确点击后执行。" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="纸张与版面">
                 <Grid Margin="12">
                     <Border MaxWidth="660"
                             Padding="22"
@@ -129,7 +266,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="报销">
+            <TabItem Header="报销与归档">
                 <Grid Margin="12">
                     <Border MaxWidth="760"
                             Padding="22"
@@ -280,6 +417,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <TextBlock Margin="2,0,0,10"
                                        FontWeight="SemiBold"
@@ -306,20 +444,46 @@
                                             <TextBlock VerticalAlignment="Center"
                                                        Text="{Binding DisplayName}"
                                                        TextTrimming="CharacterEllipsis" />
-                                            <Border Grid.Column="1"
-                                                    Margin="8,0,0,0"
-                                                    Padding="7,2"
-                                                    VerticalAlignment="Center"
-                                                    Background="#DBEAFE"
-                                                    BorderBrush="#93C5FD"
-                                                    BorderThickness="1"
-                                                    CornerRadius="10"
-                                                    Visibility="{Binding IsDefault, Converter={StaticResource BoolToVisibility}}">
-                                                <TextBlock FontSize="11"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="#1D4ED8"
-                                                           Text="已选择" />
-                                            </Border>
+                                            <StackPanel Grid.Column="1"
+                                                        Margin="8,0,0,0"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <Border Padding="7,2"
+                                                        Background="#DBEAFE"
+                                                        BorderBrush="#93C5FD"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Visibility="{Binding IsDefault, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#1D4ED8"
+                                                               Text="主用" />
+                                                </Border>
+                                                <Border Margin="4,0,0,0"
+                                                        Padding="7,2"
+                                                        Background="#F3E8FF"
+                                                        BorderBrush="#D8B4FE"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Visibility="{Binding IsFallback, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#7E22CE"
+                                                               Text="备用" />
+                                                </Border>
+                                                <Border Margin="4,0,0,0"
+                                                        Padding="7,2"
+                                                        Background="#DCFCE7"
+                                                        BorderBrush="#86EFAC"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Visibility="{Binding IsVisionOcr, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#15803D"
+                                                               Text="OCR" />
+                                                </Border>
+                                            </StackPanel>
                                         </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -332,9 +496,52 @@
                                         Content="删除"
                                         Click="DeleteAiProfile_OnClick" />
                                 <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="设为活动"
+                                        Content="设为主用"
                                         Click="SetDefaultAiProfile_OnClick" />
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Content="设为备用"
+                                        Click="SetFallbackAiProfile_OnClick" />
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Content="用于 OCR"
+                                        Click="SetVisionOcrAiProfile_OnClick" />
                             </WrapPanel>
+                            <Border Grid.Row="3"
+                                    Margin="0,10,0,0"
+                                    Padding="10"
+                                    Background="#F8FAFC"
+                                    BorderBrush="{StaticResource SettingsBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="7">
+                                <StackPanel>
+                                    <TextBlock FontWeight="SemiBold" Text="报销识别策略" />
+                                    <TextBlock Margin="0,4,0,8"
+                                               FontSize="12"
+                                               Foreground="{StaticResource SettingsMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Text="主用模型直接读取槽位图片；JSON 校验失败后重试，仍失败再切换备用。仅 OCR 优先使用标记为 OCR 的视觉模型，未选择时使用传统 OCR。" />
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right"
+                                                Margin="8,0,0,0"
+                                                Padding="7,2"
+                                                MinHeight="25"
+                                                Style="{StaticResource SubtleButtonStyle}"
+                                                Content="清除 OCR 角色"
+                                                Click="ClearVisionOcrAiProfile_OnClick" />
+                                        <TextBlock Margin="0,0,8,0"
+                                                   VerticalAlignment="Center"
+                                                   Text="格式重试" />
+                                        <TextBox x:Name="ReimbursementAiRetryCountBox"
+                                                 Width="42"
+                                                 Margin="0"
+                                                 TextAlignment="Center"
+                                                 Text="1" />
+                                        <TextBlock Margin="6,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{StaticResource SettingsMutedBrush}"
+                                                   Text="次（0–2）" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
                         </Grid>
                     </Border>
 
@@ -387,7 +594,8 @@
                                           Grid.Row="2"
                                           Grid.Column="1"
                                           Style="{StaticResource FieldEditorStyle}"
-                                          SelectedItem="{Binding Protocol, Mode=TwoWay}" />
+                                          SelectedItem="{Binding Protocol, Mode=TwoWay}"
+                                          SelectionChanged="AiProtocolCombo_OnSelectionChanged" />
 
                                 <TextBlock Grid.Row="3"
                                            Style="{StaticResource FieldLabelStyle}"
@@ -463,13 +671,32 @@
                                            Foreground="{StaticResource SettingsMutedBrush}"
                                            TextWrapping="Wrap"
                                            Text="AI 连接测试最多输出 16 Token；链路测试最多发送 OCR 的前 2000 个字符并输出 64 Token。只有点击测试按钮后才会请求服务。" />
+
+                                <Border Grid.Row="11"
+                                        Grid.ColumnSpan="2"
+                                        Margin="0,14,0,0"
+                                        Padding="14"
+                                        Background="#F8FAFC"
+                                        BorderBrush="{StaticResource SettingsBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8">
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold"
+                                                   Text="当前协议填写说明" />
+                                        <TextBlock x:Name="AiConnectionHelpText"
+                                                   Margin="0,7,0,0"
+                                                   Foreground="{StaticResource SettingsMutedBrush}"
+                                                   LineHeight="20"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
                             </Grid>
                         </ScrollViewer>
                     </Border>
                 </Grid>
             </TabItem>
 
-            <TabItem Header="OCR 配置">
+            <TabItem Header="传统 OCR">
                 <Grid Margin="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="250" />
@@ -540,7 +767,7 @@
                                         Content="删除"
                                         Click="DeleteOcrProfile_OnClick" />
                                 <Button Style="{StaticResource SubtleButtonStyle}"
-                                        Content="设为活动"
+                                        Content="设为传统 OCR"
                                         Click="SetDefaultOcrProfile_OnClick" />
                             </WrapPanel>
                         </Grid>
@@ -561,6 +788,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
@@ -655,6 +883,25 @@
                                            Foreground="{StaticResource SettingsMutedBrush}"
                                            TextWrapping="Wrap"
                                            Text="Windows 本地 OCR 不使用腾讯凭据；腾讯云 Secret ID、Secret Key 与临时 Token 均按掩码输入并加密保存。" />
+
+                                <Border Grid.Row="10"
+                                        Grid.ColumnSpan="2"
+                                        Margin="0,14,0,0"
+                                        Padding="14"
+                                        Background="#F8FAFC"
+                                        BorderBrush="{StaticResource SettingsBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8">
+                                    <StackPanel>
+                                        <TextBlock FontWeight="SemiBold"
+                                                   Text="当前 OCR 填写说明" />
+                                        <TextBlock x:Name="OcrConnectionHelpText"
+                                                   Margin="0,7,0,0"
+                                                   Foreground="{StaticResource SettingsMutedBrush}"
+                                                   LineHeight="20"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
                             </Grid>
                         </ScrollViewer>
                     </Border>
@@ -668,7 +915,7 @@
                                    Text="手动测试" />
                         <TextBlock Foreground="{StaticResource SettingsMutedBrush}"
                                    TextWrapping="Wrap"
-                                   Text="以下测试只会在你点击按钮后运行。OCR 与链路测试使用当前选中的 OCR/AI 配置和同一张样图。" />
+                                   Text="以下测试只会在你点击按钮后运行。传统 OCR 使用当前 OCR 配置；AI 读图使用当前选中的 AI 配置。" />
 
                         <Grid Margin="0,18,0,12">
                             <Grid.ColumnDefinitions>
@@ -677,7 +924,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock VerticalAlignment="Center"
-                                       Text="OCR 样图" />
+                                       Text="测试样图" />
                             <TextBox x:Name="SampleImagePathBox"
                                      Grid.Column="1"
                                      Margin="0,0,10,0"
@@ -699,7 +946,7 @@
                                     Click="TestAi_OnClick" />
                             <Button x:Name="TestChainButton"
                                     Style="{StaticResource AccentButtonStyle}"
-                                    Content="OCR → AI 链路测试"
+                                    Content="AI 读图测试"
                                     Click="TestChain_OnClick" />
                             <Button x:Name="CancelTestButton"
                                     Style="{StaticResource SubtleButtonStyle}"

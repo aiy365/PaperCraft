@@ -2,11 +2,19 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="框选纸张四角"
+        Icon="../Assets/papercraft.ico"
         Width="1180"
         Height="820"
         MinWidth="900"
         MinHeight="620"
         WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Themes/PaperCraftTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -18,11 +26,10 @@
 
         <DockPanel>
             <StackPanel DockPanel.Dock="Left">
-                <TextBlock FontSize="20"
-                           FontWeight="Bold"
+                <TextBlock Style="{StaticResource WindowHeading}"
                            Text="框选完整纸张的四个角" />
                 <TextBlock Margin="0,5,0,0"
-                           Foreground="#64748B"
+                           Foreground="{StaticResource MutedInkBrush}"
                            Text="拖动四个彩色圆点到纸张真实边角。照片可以有透视，但四个纸角必须完整可见。" />
             </StackPanel>
             <WrapPanel HorizontalAlignment="Right">
@@ -46,8 +53,8 @@
 
         <Border Grid.Row="2"
                 Padding="8"
-                Background="#111827"
-                BorderBrush="#CBD5E1"
+                Background="#20242B"
+                BorderBrush="{StaticResource BorderStrongBrush}"
                 BorderThickness="1"
                 CornerRadius="8">
             <Canvas x:Name="ImageCanvas"
@@ -97,7 +104,7 @@
         <DockPanel Grid.Row="4">
             <TextBlock x:Name="StatusText"
                        VerticalAlignment="Center"
-                       Foreground="#64748B"
+                       Foreground="{StaticResource MutedInkBrush}"
                        Text="顺序：红色左上、橙色右上、绿色右下、紫色左下。" />
             <StackPanel DockPanel.Dock="Right"
                         Orientation="Horizontal">
@@ -109,8 +116,7 @@
                 <Button MinWidth="104"
                         Margin="8,0,0,0"
                         Padding="12,6"
-                        Background="#2563EB"
-                        Foreground="White"
+                        Style="{StaticResource PrimaryButton}"
                         Content="完成透视校正"
                         Click="Confirm_Click" />
             </StackPanel>
