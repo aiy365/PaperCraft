@@ -19,4 +19,7 @@
   <ItemGroup>
     <Resource Include="Assets\papercraft.ico" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PaperCraft.Tests" />
+  </ItemGroup>
 </Project>

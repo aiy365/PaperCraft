@@ -400,13 +400,51 @@
 
             <TabItem Header="AI 配置">
                 <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="250" />
                         <ColumnDefinition Width="12" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0"
+                    <Border Grid.Row="0"
+                            Grid.ColumnSpan="3"
+                            Padding="14"
+                            Background="#EFF6FF"
+                            BorderBrush="#BFDBFE"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                        <DockPanel LastChildFill="True">
+                            <WrapPanel DockPanel.Dock="Right"
+                                       Margin="16,0,0,0"
+                                       VerticalAlignment="Center">
+                                <Button x:Name="CopyAiConfigurationHelpButton"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Content="复制脱敏配置"
+                                        Click="CopyAiConfigurationHelp_OnClick" />
+                                <Button x:Name="OpenAiConfigurationGuideButton"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Content="打开配置指南"
+                                        Click="OpenAiConfigurationGuide_OnClick" />
+                            </WrapPanel>
+                            <StackPanel>
+                                <TextBlock FontWeight="SemiBold"
+                                           Foreground="#1E3A8A"
+                                           Text="让 Codex 或其他 AI 帮你配置" />
+                                <TextBlock Margin="0,4,0,0"
+                                           Foreground="#475569"
+                                           TextWrapping="Wrap"
+                                           Text="复制内容不包含 API Key、腾讯云密钥、票据正文或真实账套路径。直接读图必须选择明确支持图片输入的模型；文本模型只适合整理 OCR 结果。" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Grid.Row="2"
+                            Grid.Column="0"
                             Padding="10"
                             Background="{StaticResource SettingsPanelBrush}"
                             BorderBrush="{StaticResource SettingsBorderBrush}"
@@ -518,7 +556,7 @@
                                                FontSize="12"
                                                Foreground="{StaticResource SettingsMutedBrush}"
                                                TextWrapping="Wrap"
-                                               Text="主用模型直接读取槽位图片；JSON 校验失败后重试，仍失败再切换备用。仅 OCR 优先使用标记为 OCR 的视觉模型，未选择时使用传统 OCR。" />
+                                               Text="“生成报销明细”会把槽位图片交给主用 AI，失败后再切换备用；两者都必须由服务商明确支持图片输入。文本模型应通过“OCR 整理”处理已识别文字。仅 OCR 优先使用标记为 OCR 的视觉模型，未选择时使用传统 OCR。" />
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right"
                                                 Margin="8,0,0,0"
@@ -546,6 +584,7 @@
                     </Border>
 
                     <Border x:Name="AiEditorPanel"
+                            Grid.Row="2"
                             Grid.Column="2"
                             Padding="14"
                             BorderBrush="{StaticResource SettingsBorderBrush}"

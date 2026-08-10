@@ -11,6 +11,7 @@ using Microsoft.Win32;
 using PaperCraft.App.Services.Data;
 using PaperCraft.App.Services.Intelligence;
 using PaperCraft.App.Services.Settings;
+using PaperCraft.App.ViewModels;
 
 namespace PaperCraft.App.Views;
 
@@ -202,6 +203,151 @@ public partial class SettingsWindow : Window
             FileName = path,
             UseShellExecute = true,
         });
+    }
+
+    private void CopyAiConfigurationHelp_OnClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(BuildRedactedAiConfigurationHelp());
+            SaveStatusText.Text = "已复制脱敏配置，可直接粘贴给 Codex 或其他 AI";
+        }
+        catch (Exception exception) when (
+            exception is System.Runtime.InteropServices.COMException
+            or InvalidOperationException)
+        {
+            MessageBox.Show(
+                this,
+                DiagnosticRedactor.Redact(exception.Message),
+                "无法复制配置",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private void OpenAiConfigurationGuide_OnClick(object sender, RoutedEventArgs e)
+    {
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "https://github.com/aiy365/PaperCraft/blob/main/docs/AI_CONFIGURATION.md",
+            UseShellExecute = true,
+        });
+    }
+
+    private string BuildRedactedAiConfigurationHelp()
+    {
+        var lines = new List<string>
+        {
+            "# PaperCraft AI/OCR 配置协助信息（已脱敏）",
+            string.Empty,
+            $"- PaperCraft 版本：{GetApplicationVersion()}",
+            "- 设置位置：%LocalAppData%\\PaperCraft\\settings.json",
+            $"- 主用 AI：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsDefault))}",
+            $"- 备用 AI：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsFallback))}",
+            $"- 视觉 OCR：{FormatRole(_aiProfiles.FirstOrDefault(static profile => profile.IsVisionOcr))}",
+            $"- 传统 OCR：{FormatRole(_ocrProfiles.FirstOrDefault(static profile => profile.IsDefault))}",
+            string.Empty,
+            "## AI 连接",
+        };
+
+        if (_aiProfiles.Count == 0)
+        {
+            lines.Add("- 未配置");
+        }
+        else
+        {
+            foreach (var profile in _aiProfiles)
+            {
+                lines.Add(
+                    $"- {SafeLabel(profile.DisplayName)} | 协议={profile.Protocol} | Base URL={SanitizeBaseUrl(profile.BaseUrl)} | 模型={SafeLabel(profile.Model)} | Key={(string.IsNullOrWhiteSpace(profile.ApiKey) ? "未填写" : "已填写（值已省略）")} | 提示词={FormatPrompt(profile.DefaultPrompt)}");
+            }
+        }
+
+        lines.Add(string.Empty);
+        lines.Add("## 传统 OCR 连接");
+        if (_ocrProfiles.Count == 0)
+        {
+            lines.Add("- 未配置");
+        }
+        else
+        {
+            foreach (var profile in _ocrProfiles)
+            {
+                var credentialState = profile.Kind == OcrProviderKind.WindowsLocal
+                    ? "无需密钥"
+                    : string.IsNullOrWhiteSpace(profile.SecretId) || string.IsNullOrWhiteSpace(profile.SecretKey)
+                        ? "密钥未填写"
+                        : "密钥已填写（值已省略）";
+                lines.Add(
+                    $"- {SafeLabel(profile.DisplayName)} | 类型={profile.Kind} | Region={SafeLabel(profile.Region)} | 语言={SafeLabel(profile.LanguageTag)} | {credentialState}");
+            }
+        }
+
+        lines.AddRange(
+        [
+            string.Empty,
+            "## 请 AI 协助检查",
+            "1. 对照服务商当前官方文档，确认协议、Base URL 和模型名是否匹配。",
+            "2. 如果用于“生成报销明细”或视觉 OCR，确认该接口明确支持图片输入；不要仅凭接口兼容 OpenAI/Anthropic 就推断支持图片。",
+            "3. 检查 JSON 输出能力、超时、温度和输出长度是否适合报销协议。",
+            "4. 给出应修改的具体字段和测试顺序，但不要索取、生成或回显任何 API Key。",
+            "5. 付费连接测试和角色切换必须先由我确认。",
+            string.Empty,
+            "完整指南：https://github.com/aiy365/PaperCraft/blob/main/docs/AI_CONFIGURATION.md",
+        ]);
+
+        var sensitiveValues = _aiProfiles.Select(static profile => profile.ApiKey)
+            .Concat(_ocrProfiles.Select(static profile => profile.SecretId))
+            .Concat(_ocrProfiles.Select(static profile => profile.SecretKey))
+            .Concat(_ocrProfiles.Select(static profile => profile.SecurityToken))
+            .ToArray();
+        return DiagnosticRedactor.Redact(
+            string.Join(Environment.NewLine, lines),
+            sensitiveValues);
+    }
+
+    private static string GetApplicationVersion()
+    {
+        var version = typeof(SettingsWindow).Assembly.GetName().Version;
+        return version is null ? "未知" : $"{version.Major}.{version.Minor}.{version.Build}";
+    }
+
+    private static string FormatRole(ProviderProfileDraft? profile) =>
+        profile is null ? "未选择" : SafeLabel(profile.DisplayName);
+
+    private static string FormatPrompt(string prompt) =>
+        string.IsNullOrWhiteSpace(prompt)
+            ? "未填写"
+            : prompt.Contains(
+                MainWindowViewModel.BuiltInReimbursementPromptMarker,
+                StringComparison.Ordinal)
+                ? "PaperCraft JSON v2"
+                : $"自定义（{prompt.Length} 字符，正文已省略）";
+
+    private static string SafeLabel(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? "未填写"
+            : value.Replace("\r", " ", StringComparison.Ordinal)
+                .Replace("\n", " ", StringComparison.Ordinal)
+                .Replace("|", "¦", StringComparison.Ordinal)
+                .Trim();
+
+    private static string SanitizeBaseUrl(string? value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https"))
+        {
+            return "未填写或无效";
+        }
+
+        var sanitized = new UriBuilder(uri)
+        {
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty,
+        };
+        return sanitized.Uri.AbsoluteUri.TrimEnd('/');
     }
 
     private static string FormatFileSize(long bytes) => bytes switch
@@ -564,14 +710,14 @@ public partial class SettingsWindow : Window
         AiConnectionHelpText.Text = protocol switch
         {
             AiProtocol.AnthropicMessages =>
-                "适用于 MiniMax Token Plan、Anthropic 及其兼容服务。Base URL 填服务根地址，例如中国区 MiniMax 填 https://api.minimaxi.com/anthropic；程序会自动补 /v1/messages。模型填服务商给出的精确模型名；API Key 必须与该服务和计费方式匹配。",
+                "适用于 Anthropic Messages 兼容服务。Base URL 填服务根地址，程序会自动补 /v1/messages。注意：MiniMax 官方 Anthropic 兼容接口当前不支持图片块，因此可用于“OCR 整理”文字，不应作为直接读图的主用、备用或视觉 OCR；其他服务也必须逐一核对官方模型能力。",
             AiProtocol.OpenAiResponses =>
                 "适用于 OpenAI Responses 兼容服务。Base URL 填到版本根路径，例如 https://api.openai.com/v1 或服务商给出的 /v3；程序会自动补 /responses。模型必须支持当前用途；作为主用识别或视觉 OCR 时还必须支持图片输入。",
             AiProtocol.OpenAiChatCompletions =>
                 "适用于 Qwen、火山方舟、本机模型及多数 OpenAI 兼容服务。Base URL 填到版本根路径，例如 https://dashscope.aliyuncs.com/compatible-mode/v1；程序会自动补 /chat/completions。模型填控制台显示的精确名称；公网服务填写 API Key，本机或局域网服务仅在服务端不校验时可留空。",
             _ => "先选择协议，再按服务商文档填写 Base URL、模型和凭据。",
         } + Environment.NewLine +
-        "报销建议：主用和备用模型都选择支持图片的模型，温度填 0，超时建议 90 秒，输出长度建议至少 4096 Token。默认提示词可保留内置规则；保存后到“连接诊断”先做 AI 连接测试，再选择真实样图做 AI 读图测试。";
+        "报销建议：直接读图时，主用和备用都选择服务商明确支持图片的模型；只整理 OCR 文本时可以使用纯文本模型。温度填 0，超时建议 90 秒，输出长度建议至少 4096 Token。默认提示词可保留内置 JSON v2 规则；保存后先做连接测试，再用不含敏感信息的样图测试读图。";
     }
 
     private void UpdateOcrFieldAvailability()

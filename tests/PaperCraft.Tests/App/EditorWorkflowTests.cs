@@ -9,6 +9,15 @@ namespace PaperCraft.Tests.App;
 
 public sealed class EditorWorkflowTests
 {
+    [Theory]
+    [InlineData("每笔交易输出一行四列 TSV", true)]
+    [InlineData("你是严格的报销凭证整理器。最终只输出一个 JSON 数组", true)]
+    [InlineData("你是严格的报销凭证整理器。根字段固定为 entries。最终只输出合法 JSON。", false)]
+    public void PromptMigration_OnlyReplacesKnownLegacyFormats(string prompt, bool expected)
+    {
+        Assert.Equal(expected, global::PaperCraft.App.MainWindow.IsLegacyReimbursementPrompt(prompt));
+    }
+
     [Fact]
     public void ManualReimbursementDrafts_AreDirectlyEditableAndLimitedToFive()
     {

@@ -13,7 +13,7 @@
 
 > PaperCraft is an open-source, local-first Windows desktop app for image/PDF layout printing, invoice and receipt OCR, AI-assisted expense reporting, reimbursement form printing, evidence archiving, and local expense ledger management. Bring your own OCR/AI provider: PaperCraft has no subscription, in-app purchase, API resale, or provider lock-in.
 
-[下载最新版](https://github.com/aiy365/PaperCraft/releases/latest) · [查看功能](#主要特性) · [隐私与安全](#隐私与安全) · [从源码构建](#从源码构建)
+[下载最新版](https://github.com/aiy365/PaperCraft/releases/latest) · [AI / OCR 配置指南](docs/AI_CONFIGURATION.md) · [查看功能](#主要特性) · [隐私与安全](#隐私与安全) · [从源码构建](#从源码构建)
 
 ![纸匠 PaperCraft：Windows 图片 PDF 排版打印、OCR 与 AI 报销管理工具](docs/images/papercraft-social-preview.png)
 
@@ -56,8 +56,8 @@
 - 素材可直接打开源文件对应的 Windows Shell 原生右键菜单。
 - 使用独立的本机 SQLite 账套保存唯一工作台、素材副本、OCR 文本和 AI 输出；工作状态会自动保存，重新启动后直接恢复上次关闭现场。
 - 动态读取 Windows 打印驱动的纸张与双面能力，记住上次打印机，默认单面。
-- “生成报销明细”由主用视觉 AI 直接读取槽位实际可见图片；JSON 校验失败时按设置自动重试，仍失败再切换备用连接。
-- 支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 及兼容服务；内置 MiniMax M3 主用、Qwen 3.7 Flash 备用和 Qwen 3.5 OCR 预设（密钥与地址均由用户设置）。
+- “生成报销明细”会将槽位实际可见图片交给主用视觉 AI；JSON 校验失败时按设置自动重试，仍失败再切换备用连接。主用与备用模型都必须由服务商明确支持图片输入。
+- 支持 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 及兼容服务；预设只提供填写起点，模型能力、密钥与地址均由用户自行核对和设置。MiniMax 官方 Anthropic 兼容接口当前不支持图片输入，适合整理 OCR 文字，不应直接读取槽位图片。
 - “仅 OCR”可指定视觉 AI，也可继续使用 Windows 本地 OCR、腾讯云票据 OCR与高精度通用 OCR；识别结果仍可人工修正和重新整理。
 - AI 使用固定 JSON 协议返回日期、费用内容、金额、来源槽位、附件张数及查重元数据；程序会规范八位日期并拒绝缺日日期、零金额、无效来源或不合格 JSON。
 - 可从 OCR/AI 结果生成报销条目，独立编号，套打预印报销单，并将证据图片按编号归档到本地台账；大写金额按拾万至分逐格输出并封闭空位。
@@ -82,7 +82,7 @@
 
 业务数据与软件目录分离：默认账套位于 `%LocalAppData%\PaperCraft\Data\papercraft.db`，其中包含唯一工作台、账套内素材副本、报销台账和历史查重索引。可在“设置 → 账套与备份”查看位置、立即备份或从备份恢复；恢复前会自动生成一份“恢复前”备份。
 
-如需使用云端 OCR 或 AI，请先在“设置 → AI 配置”中配置主用、备用和可选 OCR 角色，并在“连接诊断”运行连接或读图测试。发布包不包含作者或用户的任何连接配置。
+如需使用云端 OCR 或 AI，请先阅读 [AI / OCR 配置与调试指南](docs/AI_CONFIGURATION.md)，再在“设置 → AI 配置”中配置主用、备用和可选 OCR 角色，并在“连接诊断”运行连接或读图测试。设置页可一键复制不含密钥、票据正文和账套路径的脱敏摘要，直接交给 Codex 或其他 AI 协助核对。发布包不包含作者或用户的任何连接配置。
 
 历史台账迁移完成后，查重索引进入当前账套。旧版 `ledger.json` / `history.json` 会在首次读取时无损导入数据库并保留原文件。历史记录只用于识别过去已经报销的交易，不占用纸匠新的 `n` 编号；低置信度历史条目只会产生提示，不会静默阻止报销。
 

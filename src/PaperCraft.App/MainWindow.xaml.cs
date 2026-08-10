@@ -947,7 +947,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool IsLegacyReimbursementPrompt(string? prompt)
+    internal static bool IsLegacyReimbursementPrompt(string? prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt))
         {
@@ -965,11 +965,7 @@ public partial class MainWindow : Window
             return true;
         }
 
-        return prompt.Contains("你是严格的报销凭证整理器", StringComparison.Ordinal) &&
-               prompt.Contains("根字段固定为 entries", StringComparison.Ordinal) &&
-               !prompt.Contains(
-                   MainWindowViewModel.BuiltInReimbursementPromptMarker,
-                   StringComparison.Ordinal);
+        return false;
     }
 
     private static OcrProviderProfile? GetDefaultOcrProfile(ApplicationSettings settings) =>
